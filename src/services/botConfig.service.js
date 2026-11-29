@@ -163,8 +163,9 @@ function defaultFlujoPasos() {
 			id: 'ELEGIR_COBERTURA',
 			titulo: 'Obra social / cobertura',
 			mensajeUsuario:
-				'Pedir obra social o cobertura (o Particular).',
-			descripcion: 'Actualiza NumeroCuenta en imPacientes según imClientes',
+				'Pedir obra social y el número de afiliado de la credencial (o Particular). No uses el DNI como afiliado salvo que el paciente lo indique explícitamente.',
+			descripcion:
+				'Actualiza NumeroCuenta y NumeroSSN (nº afiliado) en imPacientes según imClientes',
 			activo: false,
 		},
 		{

@@ -214,3 +214,30 @@ test('reducirSeccion: conserva primero y último registro y respeta el presupues
 	assert.match(r, /50\. registro 50/);
 	assert.match(r, /1\. registro 1 /);
 });
+
+test('agruparLineasRepetidas: une días consecutivos iguales en un rango y deja el resto intacto', () => {
+	const texto = [
+		'CURSO HOSPITALARIO',
+		'- 06/11/2026: Paciente presenta dolor precordial.',
+		'- 07/11/2026: Evolución kinésica, paciente colaborador.',
+		'- 08/11/2026: Evolución kinésica, paciente colaborador.',
+		'- 09/11/2026: evolución kinésica, paciente colaborador',
+		'- 10/11/2026: Se indica furosemida 40 mg.',
+		'',
+		'MEDICACIÓN',
+		'- Ceftriaxona 2 g/día',
+	].join('\n');
+	const r = epi.agruparLineasRepetidas(texto);
+	assert.equal(
+		r,
+		[
+			'CURSO HOSPITALARIO',
+			'- 06/11/2026: Paciente presenta dolor precordial.',
+			'- 07/11/2026 al 09/11/2026: Evolución kinésica, paciente colaborador.',
+			'- 10/11/2026: Se indica furosemida 40 mg.',
+			'',
+			'MEDICACIÓN',
+			'- Ceftriaxona 2 g/día',
+		].join('\n'),
+	);
+});

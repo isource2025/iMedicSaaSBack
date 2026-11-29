@@ -309,12 +309,13 @@ async function cmdZona() {
 	for (const ns of zona.name_servers || []) console.log(`${c.cyan}      ${ns}${c.reset}`);
 	console.log(`${c.dim}      nic.ar > Mis dominios > ${DOMINIO} > Delegaciones${c.reset}`);
 
-	// app/api/www apuntan a Vercel y Railway, que ya terminan TLS por su lado:
+	// app/api/www/misalud apuntan a Vercel y Railway, que ya terminan TLS por su lado:
 	// con el proxy de Cloudflare encima se rompe la validacion del certificado.
 	const deseados = [
 		{ nombre: '@', tipo: 'CNAME', contenido: VERCEL_CNAME, proxied: false },
 		{ nombre: 'www', tipo: 'CNAME', contenido: VERCEL_CNAME, proxied: false },
 		{ nombre: 'app', tipo: 'CNAME', contenido: VERCEL_CNAME, proxied: false },
+		{ nombre: 'misalud', tipo: 'CNAME', contenido: VERCEL_CNAME, proxied: false },
 		{ nombre: 'api', tipo: 'CNAME', contenido: API_CNAME, proxied: false },
 	];
 

@@ -55,6 +55,8 @@ const ACCIONES = Object.freeze({
 	MARCAR_VISTO: 'MARCAR_VISTO',
 	VER_TODOS: 'VER_TODOS',
 	SOLO_PROPIA: 'SOLO_PROPIA',
+	/** Solo admisiones de internación (I/H): reasignar imVisita.IDPACIENTE. */
+	CAMBIAR_PACIENTE_INTERNACION: 'CAMBIAR_PACIENTE_INTERNACION',
 });
 
 const CRUD = Object.freeze([ACCIONES.VER, ACCIONES.CREAR, ACCIONES.EDITAR, ACCIONES.ELIMINAR]);
@@ -110,7 +112,12 @@ const MODULOS = Object.freeze([
 		submodulos: [
 			{ id: 'PACIENTES', label: 'Pacientes',          path: '/dashboard/patients',         acciones: [...CRUD] },
 			{ id: 'BUSQUEDA',  label: 'Consulta general de admisiones',  path: '/dashboard/admission/search', acciones: [ACCIONES.VER] },
-			{ id: 'NUEVA',     label: 'Nueva Admisión',     path: '/dashboard/admission/new',    acciones: [ACCIONES.CREAR] },
+			{
+				id: 'NUEVA',
+				label: 'Nueva Admisión',
+				path: '/dashboard/admission/new',
+				acciones: [ACCIONES.CREAR, ACCIONES.CAMBIAR_PACIENTE_INTERNACION],
+			},
 			{ id: 'TABLA',     label: 'Tabla de Admisiones',path: '/dashboard/admission/tables', acciones: [ACCIONES.VER, ACCIONES.EXPORTAR] },
 		],
 	},
@@ -442,6 +449,7 @@ const PLANTILLAS = Object.freeze({
 
 		..._todas('ADMISION', 'PACIENTES'),
 		'ADMISION.NUEVA.CREAR',
+		'ADMISION.NUEVA.CAMBIAR_PACIENTE_INTERNACION',
 		'ADMISION.TABLA.EXPORTAR',
 
 		'INTERNACION.CAMAS.CREAR',

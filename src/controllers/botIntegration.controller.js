@@ -86,6 +86,43 @@ async function crearPaciente(req, res) {
 	}
 }
 
+async function actualizarCobertura(req, res) {
+	try {
+		const body = req.body || {};
+		const idPaciente = Number(req.params.idPaciente ?? body.idPaciente);
+		const obra = body.obraSocial ?? body.cobertura ?? body.obra_social ?? null;
+		const nAfiliado =
+			body.numeroAfiliado ?? body.nAfiliado ?? body.NumeroSSN ?? body.numero_afiliado ?? null;
+
+		let cobertura;
+		if (obra != null && String(obra).trim()) {
+			cobertura = await botAgenda.resolverCoberturaDesdeTexto(String(obra).trim());
+			if (!cobertura) {
+				const e = new Error('Cobertura no reconocida');
+				e.statusCode = 404;
+				e.code = 'COBERTURA_NO_ENCONTRADA';
+				throw e;
+			}
+		} else if (body.numeroCuenta != null || body.NumeroCuenta != null) {
+			const valor = Number(body.numeroCuenta ?? body.NumeroCuenta);
+			cobertura = { valor, nombre: String(valor) };
+		} else {
+			const e = new Error('Indicá obraSocial o numeroCuenta');
+			e.statusCode = 400;
+			throw e;
+		}
+
+		if (!cobertura.omitido && nAfiliado != null && String(nAfiliado).trim()) {
+			cobertura.numeroAfiliado = String(nAfiliado).trim();
+		}
+
+		const data = await botAgenda.actualizarCoberturaPacienteBot(idPaciente, cobertura);
+		res.json({ success: true, data });
+	} catch (err) {
+		_err(res, err);
+	}
+}
+
 async function especialidades(req, res) {
 	try {
 		const data = await botAgenda.listarEspecialidadesBot();
@@ -221,6 +258,7 @@ module.exports = {
 	renaperLookup,
 	buscarPacientes,
 	crearPaciente,
+	actualizarCobertura,
 	especialidades,
 	profesionales,
 	disponibilidad,

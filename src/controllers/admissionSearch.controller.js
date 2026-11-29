@@ -4,6 +4,7 @@ const visitaResumenIaService = require('../services/visitaResumenIa.service');
 const asistenteAuditoria = require('../asistente/auditoria');
 const { jsonSafe } = require('../utils/jsonSafe');
 const { statusDeError, mensajeDeError } = require('../utils/httpError');
+const { reqTienePermiso } = require('../middlewares/requirePermiso.middleware');
 
 function publicErrorDetail(error) {
   const raw = error?.message || String(error || '');
@@ -207,9 +208,21 @@ async function actualizarDatosPrincipales(req, res) {
       });
     }
 
+    const body = req.body || {};
+    const pideCambioPaciente =
+      body.idPaciente != null && body.idPaciente !== '' && Number(body.idPaciente) > 0;
+    const permitirCambioPaciente =
+      pideCambioPaciente &&
+      (await reqTienePermiso(req, 'ADMISION.NUEVA.CAMBIAR_PACIENTE_INTERNACION'));
+
     const payload = await admissionSearchService.actualizarDatosPrincipales(
       numeroVisita,
-      req.body || {},
+      body,
+      {
+        permitirCambioPaciente: Boolean(permitirCambioPaciente),
+        actor: req.valorPersonal ?? null,
+        ip: req.ip || null,
+      },
     );
     res.json({ success: true, data: payload });
   } catch (error) {

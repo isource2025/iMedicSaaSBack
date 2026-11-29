@@ -21,6 +21,7 @@ const MAX_ITERACIONES_TOOLS = 10;
 function estadoInicial() {
 	return {
 		paciente: null,
+		cobertura: null,
 		especialidad: null,
 		profesional: null,
 		preferencia: null,
@@ -40,6 +41,13 @@ function snapshotEstado(estado) {
 	return {
 		paciente: estado.paciente
 			? { dni: estado.paciente.dni, nombre: estado.paciente.nombre, confirmado: estado.paciente.confirmado }
+			: null,
+		cobertura: estado.cobertura
+			? {
+					nombre: estado.cobertura.nombre || null,
+					nAfiliado: estado.cobertura.nAfiliado || null,
+					omitido: Boolean(estado.cobertura.omitido),
+				}
 			: null,
 		especialidad: estado.especialidad?.nombre || null,
 		profesional: estado.profesional?.nombre || null,
@@ -309,6 +317,29 @@ const TOOLS = [
 	{
 		type: 'function',
 		function: {
+			name: 'registrar_cobertura_paciente',
+			description:
+				'Guarda en ficha la obra social y el número de afiliado de la credencial del paciente confirmado. Efecto: setea cobertura y persiste NumeroCuenta + NumeroSSN. NUNCA uses el DNI como numero_afiliado salvo que el paciente diga explícitamente que su nº de afiliado es el DNI. Si es Particular, obra_social="Particular" y omití numero_afiliado.',
+			parameters: {
+				type: 'object',
+				properties: {
+					obra_social: {
+						type: 'string',
+						description: 'Nombre o código de la obra social (ej. InSSSeP, OSDE) o "Particular".',
+					},
+					numero_afiliado: {
+						type: 'string',
+						description:
+							'Número de afiliado tal como figura en la credencial (no el DNI, salvo indicación explícita del paciente).',
+					},
+				},
+				required: ['obra_social'],
+			},
+		},
+	},
+	{
+		type: 'function',
+		function: {
 			name: 'reservar_turno',
 			description:
 				'Reserva turnoOfrecido para paciente confirmado. Tras el comprobante el sistema limpia el estado para la próxima gestión.',
@@ -535,6 +566,7 @@ async function ejecutarHerramienta(nombre, args, ctx) {
 			}
 			if (args.confirmado === false) {
 				estado.paciente = null;
+				estado.cobertura = null;
 				await botConversacion.actualizarContextoPaciente(idConversacion, {
 					dniPaciente: null,
 					idPaciente: null,
@@ -553,6 +585,65 @@ async function ejecutarHerramienta(nombre, args, ctx) {
 			break;
 		}
 
+		case 'registrar_cobertura_paciente': {
+			if (!estado.paciente?.confirmado || !estado.paciente?.idPaciente) {
+				resultado = { error: 'Primero identificá y confirmá al paciente.' };
+				break;
+			}
+			const obra = String(args.obra_social || '').trim();
+			if (!obra) {
+				resultado = { error: 'Falta la obra social.' };
+				break;
+			}
+			const nAfiliadoArg =
+				args.numero_afiliado != null ? String(args.numero_afiliado).trim() : '';
+			try {
+				const resuelta = await botAgenda.resolverCoberturaDesdeTexto(obra);
+				if (!resuelta) {
+					resultado = {
+						error: 'No reconocí esa cobertura. Pedile el nombre tal como figura en la credencial o "Particular".',
+					};
+					break;
+				}
+				if (resuelta.omitido) {
+					estado.cobertura = { nombre: 'Particular', omitido: true, nAfiliado: null };
+					resultado = await botAgenda.actualizarCoberturaPacienteBot(estado.paciente.idPaciente, {
+						omitido: true,
+					});
+					break;
+				}
+				if (!nAfiliadoArg) {
+					resultado = {
+						error: 'Falta el número de afiliado de la credencial.',
+						faltaAfiliado: true,
+						coberturaDetectada: resuelta.nombre,
+						hint: 'Pedí el nº de afiliado tal como figura en la credencial. No uses el DNI salvo que el paciente diga que es el mismo.',
+					};
+					break;
+				}
+				const guardado = await botAgenda.actualizarCoberturaPacienteBot(estado.paciente.idPaciente, {
+					valor: resuelta.valor,
+					nombre: resuelta.nombre,
+					numeroAfiliado: nAfiliadoArg,
+				});
+				estado.cobertura = {
+					valor: guardado.cobertura,
+					nombre: guardado.nombre,
+					nAfiliado: guardado.nAfiliado,
+					omitido: false,
+				};
+				resultado = {
+					ok: true,
+					cobertura: guardado.nombre,
+					nAfiliado: guardado.nAfiliado,
+					persistido: true,
+				};
+			} catch (err) {
+				resultado = { error: err.message || 'No pude guardar la cobertura.' };
+			}
+			break;
+		}
+
 		case 'reservar_turno': {
 			if (!estado.paciente?.confirmado || !estado.paciente?.idPaciente) {
 				resultado = { error: 'Falta identificar y confirmar al paciente.' };
@@ -560,6 +651,19 @@ async function ejecutarHerramienta(nombre, args, ctx) {
 			}
 			if (!estado.turnoOfrecido?.matricula) {
 				resultado = { error: 'No hay turno ofrecido. Usá buscar_turno primero.' };
+				break;
+			}
+			const configBot = await botConfigService.getBotConfig();
+			const pideCobertura = configBot?.reglas?.preguntarCobertura === true;
+			if (
+				pideCobertura &&
+				!(estado.cobertura?.omitido || (estado.cobertura?.valor && estado.cobertura?.nAfiliado))
+			) {
+				resultado = {
+					error: 'Falta registrar cobertura y número de afiliado antes de reservar.',
+					faltaCobertura: true,
+					hint: 'Usá registrar_cobertura_paciente con obra_social y numero_afiliado (o Particular).',
+				};
 				break;
 			}
 			try {
@@ -685,6 +789,7 @@ function construirSystemPrompt({ config, conv, estado }) {
 
 	const estadoCompleto = {
 		paciente: estado.paciente,
+		cobertura: estado.cobertura,
 		especialidad: estado.especialidad,
 		profesional: estado.profesional,
 		preferencia: estado.preferencia,
@@ -693,6 +798,11 @@ function construirSystemPrompt({ config, conv, estado }) {
 		turnosConsultados: estado.turnosConsultados,
 		notas: estado.notas,
 	};
+
+	const pideCobertura = config?.reglas?.preguntarCobertura === true;
+	const faltaCobertura =
+		pideCobertura &&
+		!(estado.cobertura?.omitido || (estado.cobertura?.valor && estado.cobertura?.nAfiliado));
 
 	return [
 		`Sos la secretaria de turnos de *${config.nombreInstitucion}* por WhatsApp. Hoy: ${hoy} (Argentina).`,
@@ -712,6 +822,16 @@ function construirSystemPrompt({ config, conv, estado }) {
 		'- Si buscar_turno devuelve encontrado:false, recién ahí podés decir que no hay (y ofrecé alternativas: otro médico con liberar_profesional, otra fecha).',
 		'- Antes de reservar, llamá reservar_turno (paciente confirmado + turnoOfrecido en ESTADO).',
 		'- No afirmes identidad ni comprobante sin la herramienta correspondiente.',
+		'',
+		'COBERTURA Y AFILIADO:',
+		pideCobertura
+			? '- Después de confirmar identidad, pedí obra social y el *número de afiliado de la credencial*, y llamá registrar_cobertura_paciente antes de reservar.'
+			: '- Si el paciente menciona obra social o afiliado, registralo con registrar_cobertura_paciente.',
+		'- El número de afiliado es el de la credencial. NUNCA uses el DNI como afiliado salvo que el paciente diga explícitamente que es el mismo.',
+		'- Si no tiene cobertura, obra_social="Particular" (sin numero_afiliado).',
+		faltaCobertura
+			? '⚠️ CONTEXTO AHORA: Falta registrar cobertura/afiliado. Pedilos y llamá registrar_cobertura_paciente antes de reservar_turno.'
+			: '',
 		'',
 		'DELEGACIÓN DE ELECCIÓN (muy frecuente por audio):',
 		'- Si listaste candidatosProfesionales y el paciente dice "cualquiera", "da igual", "el primero", "con quien sea", "está bien así", "no me importa" → NO vuelvas a pedir que elija: llamá buscar_turno con liberar_profesional=true.',

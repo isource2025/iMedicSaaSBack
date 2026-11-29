@@ -71,9 +71,13 @@ const MAX_CONTEXT_CHARS = 120000;
 const PRESUPUESTO_NOTAS_CHARS = 45000;
 /** Si el contexto supera esto, las evoluciones se condensan por tramos antes de redactar. */
 const UMBRAL_CONDENSAR_CHARS = 70000;
-const TRAMO_EVOLUCIONES_CHARS = 18000;
-const CONCURRENCIA_TRAMOS = 3;
-const MAX_TRAMOS = 12;
+/**
+ * Tramos chicos y todos en paralelo: la latencia de cada llamada la marca la salida, así que
+ * muchos tramos cortos terminan mucho antes que pocos largos con el mismo total de notas.
+ */
+const TRAMO_EVOLUCIONES_CHARS = 8000;
+const CONCURRENCIA_TRAMOS = 16;
+const MAX_TRAMOS = 24;
 
 /**
  * Límites por perfil. `resumen` conserva el recorte corto que usa visitaResumenIa;
@@ -1009,6 +1013,41 @@ function formatearEpicrisisVisual(texto) {
 	return t;
 }
 
+/**
+ * Une viñetas consecutivas con fecha y el mismo contenido en una sola con rango
+ * ("- 07/11/2026: estable" ×10 → "- 07/11/2026 al 16/11/2026: estable").
+ */
+function agruparLineasRepetidas(texto) {
+	const RE = /^-\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)(?:\s+\d{1,2}:\d{2})?\s*:\s*(.+)$/;
+	const out = [];
+	let grupo = null;
+	const cerrar = () => {
+		if (!grupo) return;
+		out.push(
+			grupo.n > 1 ? `- ${grupo.desde} al ${grupo.hasta}: ${grupo.cuerpo}` : grupo.original,
+		);
+		grupo = null;
+	};
+	for (const linea of String(texto || '').split('\n')) {
+		const m = linea.trim().match(RE);
+		if (!m) {
+			cerrar();
+			out.push(linea);
+			continue;
+		}
+		const clave = m[2].trim().replace(/[.\s]+$/, '').toLowerCase();
+		if (grupo && grupo.clave === clave) {
+			grupo.hasta = m[1];
+			grupo.n += 1;
+			continue;
+		}
+		cerrar();
+		grupo = { clave, desde: m[1], hasta: m[1], cuerpo: m[2].trim(), n: 1, original: linea };
+	}
+	cerrar();
+	return out.join('\n');
+}
+
 /** Corta en un límite de párrafo/línea/oración para no dejar frases a medias. */
 function cortarEnLimite(texto, limite) {
 	const t = String(texto || '');
@@ -1070,10 +1109,14 @@ async function reunirExpediente(numeroVisita) {
 
 	if (!paciente && !payload) return null;
 
+	// El egreso de la internación es el del movimiento actual (el más reciente). Un movimiento
+	// anterior con egreso es un traslado entre sectores, no el alta.
 	const egreso =
-		(movimientos || []).find((m) => Number(m.FechaEgreso) > 0 || m.FechaEgresoISO) ||
-		(movimientos || [])[0] ||
-		null;
+		[...(movimientos || [])].sort((a, b) =>
+			`${ymd(b.FechaAdmisionISO)} ${hhmm(b.HoraAdmisionISO)}`.localeCompare(
+				`${ymd(a.FechaAdmisionISO)} ${hhmm(a.HoraAdmisionISO)}`,
+			),
+		)[0] || null;
 
 	return {
 		numeroVisita: idVisita,
@@ -1158,7 +1201,7 @@ async function mapConConcurrencia(lista, concurrencia, fn) {
  * Condensa las evoluciones médicas en notas por período conservando los datos concretos.
  * Si un tramo falla, se usa el texto original recortado de ese tramo (nunca se pierde el período).
  */
-async function condensarEvoluciones(dossier, { apiKey, model, onUsage }) {
+async function condensarEvoluciones(dossier, { apiKey, model, onUsage, onTramo }) {
 	const evo = evolucionesOrdenadas(dossier);
 	if (!evo.length) return null;
 
@@ -1172,6 +1215,8 @@ async function condensarEvoluciones(dossier, { apiKey, model, onUsage }) {
 	}
 
 	let fallidos = 0;
+	let listos = 0;
+	if (typeof onTramo === 'function') onTramo(0, tramos.length);
 	const notas = await mapConConcurrencia(tramos, CONCURRENCIA_TRAMOS, async (t) => {
 		// El total de notas no debe pasar PRESUPUESTO_NOTAS_CHARS (si no, ocupan todo el contexto).
 		const maxChars = Math.min(
@@ -1180,7 +1225,7 @@ async function condensarEvoluciones(dossier, { apiKey, model, onUsage }) {
 			Math.floor(PRESUPUESTO_NOTAS_CHARS / tramos.length),
 		);
 		try {
-			const json = await botOpenai.chatJson({
+			const { texto } = await botOpenai.chatTexto({
 				apiKey,
 				model,
 				onUsage,
@@ -1189,7 +1234,7 @@ async function condensarEvoluciones(dossier, { apiKey, model, onUsage }) {
 					'Recibís un tramo cronológico de evoluciones médicas. Extraé TODA la información clínica concreta, en orden cronológico, una idea por línea, empezando cada línea con la fecha (dd/mm).',
 					'Conservá textuales: valores y unidades, dosis, nombres de fármacos, estudios y procedimientos con su resultado/hallazgo, diagnósticos, interconsultas y su conclusión, cambios de conducta o tratamiento, complicaciones, traslados y estado clínico al comienzo y al final del tramo.',
 					'Podés agrupar solo repeticiones sin información nueva (ej. "05 al 08/03: sin cambios, afebril, tolera VO"). No omitas ningún hecho clínico distinto. No interpretes ni agregues nada que no esté escrito.',
-					`Máximo ${maxChars} caracteres. Respondé JSON: {"notas": "texto con saltos de línea"}.`,
+					`Máximo ${maxChars} caracteres. Respondé solo con las notas en texto plano, sin introducción ni comentarios.`,
 				].join('\n'),
 				messages: [
 					{
@@ -1198,17 +1243,19 @@ async function condensarEvoluciones(dossier, { apiKey, model, onUsage }) {
 					},
 				],
 				temperature: 0.1,
-				maxTokens: Math.ceil(maxChars / 2.3) + 300,
+				maxTokens: Math.ceil(maxChars / 2.3) + 400,
 			});
-			const txt = String(json.notas || json.texto || '').trim();
-			if (!txt) throw new Error('sin notas');
-			return txt;
+			if (!texto) throw new Error('sin notas');
+			return texto;
 		} catch {
 			fallidos += 1;
 			return t.texto
 				.split('\n')
 				.map((l) => takeText(l, 600))
 				.join('\n');
+		} finally {
+			listos += 1;
+			if (typeof onTramo === 'function') onTramo(listos, tramos.length);
 		}
 	});
 
@@ -1223,8 +1270,10 @@ async function condensarEvoluciones(dossier, { apiKey, model, onUsage }) {
 // ---------------------------------------------------------------------------------------------
 
 function promptSistemaEpicrisis() {
-	const limite = MAX_CUERPO_EPICRISIS;
-	const objetivoMin = Math.round(limite * 0.7);
+	// Margen bajo el límite real: el modelo no cuenta caracteres con precisión y, si se pasa,
+	// la compactación es otra redacción completa (~45 s más de espera).
+	const limite = Math.round(MAX_CUERPO_EPICRISIS * 0.9);
+	const objetivoMin = Math.round(MAX_CUERPO_EPICRISIS * 0.65);
 	return [
 		'Sos un médico de planta que redacta una EPICRISIS / RESUMEN DE ALTA hospitalaria en español argentino, para que otro profesional pueda continuar la atención del paciente SIN tener que abrir la historia clínica.',
 		'',
@@ -1245,6 +1294,7 @@ function promptSistemaEpicrisis() {
 		'- Usá SOLO información del expediente. No inventes fármacos, dosis, estudios, valores, fechas ni diagnósticos. No completes con "conocimiento general".',
 		'- Copiá valores, dosis, unidades y fechas exactamente como figuran.',
 		'- Prohibido escribir frases vacías como "se realizaron estudios", "recibió tratamiento" o "evolucionó favorablemente" sin decir cuáles estudios, qué tratamiento y qué mejoró.',
+		'- No repitas una línea por día con el mismo contenido: los días consecutivos sin novedades van en UNA sola línea con el rango de fechas (ej. "27/10 al 15/11: estable, sin cambios de conducta"). Usá ese espacio para más datos concretos.',
 		'- Si hay datos contradictorios o dudosos en el expediente, indicalo en lugar de elegir uno.',
 		'- Podés usar abreviaturas médicas habituales y viñetas con guion ("- ") para ganar densidad.',
 		'- Datos pendientes o sin resultado cargado: mencionalos como pendientes.',
@@ -1291,7 +1341,11 @@ async function ajustarLongitud(texto, opts) {
 	return { texto: cortarEnLimite(texto, limite), ajustada: true };
 }
 
-async function generarBorrador(numeroVisita) {
+/**
+ * @param {number} numeroVisita
+ * @param {{ onProgreso?: (p: { progreso: number, etapa: string, detalle?: string }) => void }} [opts]
+ */
+async function generarBorrador(numeroVisita, opts = {}) {
 	const idVisita = Number(numeroVisita);
 	if (!Number.isFinite(idVisita) || idVisita <= 0) {
 		const err = new Error('numeroVisita inválido');
@@ -1299,12 +1353,23 @@ async function generarBorrador(numeroVisita) {
 		throw err;
 	}
 
+	const progreso = (valor, etapa, detalle) => {
+		if (typeof opts.onProgreso !== 'function') return;
+		try {
+			opts.onProgreso({ progreso: Math.round(valor), etapa, detalle });
+		} catch (_) {
+			/* el progreso nunca debe romper la generación */
+		}
+	};
+
+	progreso(3, 'Reuniendo el expediente de la internación');
 	const dossier = await reunirExpediente(idVisita);
 	if (!dossier) {
 		const err = new Error('No se encontró la admisión / visita');
 		err.statusCode = 404;
 		throw err;
 	}
+	progreso(20, 'Expediente reunido');
 
 	let contextText = buildContextText(dossier, { perfil: PERFIL_EPICRISIS });
 	// Tamaño real del expediente (sin recortes) para decidir si hay que condensar evoluciones.
@@ -1320,10 +1385,22 @@ async function generarBorrador(numeroVisita) {
 	const llamada = { apiKey, model, onUsage };
 	let condensado = null;
 
+	const condensa = tamanoCompleto > UMBRAL_CONDENSAR_CHARS && (dossier.evolucionesMedicas || []).length > 1;
+	// Tramo de la barra que ocupa la redacción final (sin condensación arranca antes).
+	const inicioRedaccion = condensa ? 60 : 22;
+
 	try {
 		// Internación larga: condensar evoluciones por tramos en vez de truncar u omitir las más antiguas.
-		if (tamanoCompleto > UMBRAL_CONDENSAR_CHARS && (dossier.evolucionesMedicas || []).length > 1) {
-			condensado = await condensarEvoluciones(dossier, llamada);
+		if (condensa) {
+			condensado = await condensarEvoluciones(dossier, {
+				...llamada,
+				onTramo: (listos, total) =>
+					progreso(
+						22 + ((inicioRedaccion - 22) * listos) / Math.max(1, total),
+						'Analizando las evoluciones médicas',
+						`${listos} de ${total} períodos`,
+					),
+			});
 			if (condensado) {
 				contextText = buildContextText(dossier, {
 					perfil: PERFIL_EPICRISIS,
@@ -1333,8 +1410,16 @@ async function generarBorrador(numeroVisita) {
 			}
 		}
 
+		progreso(inicioRedaccion, 'Redactando la epicrisis');
+		// Salida esperada: cuerpo de la epicrisis + diagnóstico + estructura JSON.
+		const salidaEsperada = MAX_CUERPO_EPICRISIS * 0.85;
 		const json = await botOpenai.chatJson({
 			...llamada,
+			onDelta: (chars) =>
+				progreso(
+					inicioRedaccion + (95 - inicioRedaccion) * Math.min(0.99, chars / salidaEsperada),
+					'Redactando la epicrisis',
+				),
 			system: promptSistemaEpicrisis(),
 			messages: [
 				{
@@ -1346,8 +1431,9 @@ async function generarBorrador(numeroVisita) {
 			maxTokens: 4000,
 		});
 
-		const bruto = formatearEpicrisisVisual(String(json.epicrisis || json.texto || ''));
+		const bruto = agruparLineasRepetidas(formatearEpicrisisVisual(String(json.epicrisis || json.texto || '')));
 		if (!bruto) throw new Error('La IA no devolvió el texto de la epicrisis');
+		if (bruto.length > MAX_CUERPO_EPICRISIS) progreso(96, 'Ajustando la extensión');
 		const { texto: epicrisisFmt, ajustada } = await ajustarLongitud(bruto, llamada);
 
 		return {
@@ -1405,6 +1491,7 @@ module.exports = {
 	dividirEnTramos,
 	muestrear,
 	cortarEnLimite,
+	agruparLineasRepetidas,
 	ajustarContexto,
 	reducirSeccion,
 };

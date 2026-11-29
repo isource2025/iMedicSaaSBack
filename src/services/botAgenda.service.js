@@ -85,6 +85,7 @@ function _fechaNacimientoDesdeRow(row) {
 
 function _mapPacienteRow(row) {
 	if (!row) return null;
+	const nAfiliado = row.NumeroSSN != null ? String(row.NumeroSSN).trim() : '';
 	return {
 		idPaciente: row.IDPaciente,
 		nombre: row.ApellidoyNombre ? String(row.ApellidoyNombre).trim() : null,
@@ -92,6 +93,8 @@ function _mapPacienteRow(row) {
 		sexo: row.Sexo ? String(row.Sexo).trim() : null,
 		fechaNacimiento: _fechaNacimientoDesdeRow(row),
 		cobertura: row.Cobertura ? String(row.Cobertura).trim() : null,
+		numeroCuenta: row.NumeroCuenta != null ? Number(row.NumeroCuenta) : null,
+		nAfiliado: nAfiliado || null,
 		telefonoParticular: row.TelefonoParticular ? String(row.TelefonoParticular).trim() : null,
 		telefonoCelular: row.TelefonoNegocio ? String(row.TelefonoNegocio).trim() : null,
 		mail: row.Mail ? String(row.Mail).trim() : null,
@@ -193,7 +196,8 @@ async function _buscarPacienteLocalPorDni(dni, opts = {}) {
 			`SELECT TOP 1
 				p.IDPaciente, p.NumeroDocumento, p.ApellidoyNombre, p.Sexo,
 				p.FechaNacimiento AS FechaNacimientoClarion,
-				p.TelefonoParticular, p.TelefonoNegocio, p.Mail, c.RazonSocial AS Cobertura, p.NumeroCuenta
+				p.TelefonoParticular, p.TelefonoNegocio, p.Mail, c.RazonSocial AS Cobertura, p.NumeroCuenta,
+				p.NumeroSSN
 			 FROM dbo.imPacientes p
 			 LEFT JOIN dbo.imClientes c ON p.NumeroCuenta = c.Valor
 			 WHERE p.NumeroDocumento = @p0
@@ -273,6 +277,8 @@ async function _crearPacienteDesdeRenaper({
 	sexoDetectado,
 	telefonoWhatsApp,
 	idConversacion,
+	numeroAfiliado = null,
+	numeroCuenta = null,
 }) {
 	const sexo = _sexoRenaperToLocal(renaperData?.sexo || sexoDetectado);
 	if (!sexo) {
@@ -287,6 +293,11 @@ async function _crearPacienteDesdeRenaper({
 		_nombreDesdeRenaper(renaperData) ||
 		`PACIENTE ${dni}`;
 
+	const nAfiliado =
+		numeroAfiliado != null && String(numeroAfiliado).trim()
+			? String(numeroAfiliado).trim().slice(0, 40)
+			: null;
+
 	const pacienteData = {
 		ApellidoyNombre: nombre,
 		TipoDocumento: 'DNI',
@@ -299,6 +310,11 @@ async function _crearPacienteDesdeRenaper({
 		TelefonoNegocio: telefonoWhatsApp
 			? String(telefonoWhatsApp).replace(/\D/g, '').slice(-15)
 			: null,
+		// Solo si viene explícito: nunca asumir DNI = nº de afiliado.
+		...(nAfiliado ? { NumeroSSN: nAfiliado, nAfiliado } : {}),
+		...(numeroCuenta != null && Number(numeroCuenta) > 0
+			? { NumeroCuenta: Number(numeroCuenta) }
+			: {}),
 	};
 
 	const nuevo = await patientsService.crearPaciente(pacienteData);
@@ -604,12 +620,18 @@ async function crearPacienteBot(body) {
 		throw e;
 	}
 
+	const nAfiliadoBody =
+		body.numeroAfiliado ?? body.nAfiliado ?? body.NumeroSSN ?? body.numeroSSN ?? null;
+	const coberturaBody = body.numeroCuenta ?? body.NumeroCuenta ?? body.cobertura ?? null;
+
 	const mapped = await _crearPacienteDesdeRenaper({
 		renaperData,
 		dni,
 		sexoDetectado,
 		telefonoWhatsApp: body.telefonoWhatsApp || body.telefono,
 		idConversacion: body.idConversacion,
+		numeroAfiliado: nAfiliadoBody,
+		numeroCuenta: coberturaBody,
 	});
 
 	return mapped;
@@ -631,7 +653,7 @@ async function buscarPaciente({ dni, telefono }) {
 			             ELSE CONVERT(varchar(10), DATEADD(DAY, p.FechaNacimiento, '1800-12-28'), 23)
 			        END AS FechaNacimiento,
 			        p.TelefonoParticular, p.TelefonoNegocio, p.Mail,
-			        c.RazonSocial AS Cobertura
+			        c.RazonSocial AS Cobertura, p.NumeroCuenta, p.NumeroSSN
 			 FROM dbo.imPacientes p
 			 LEFT JOIN dbo.imClientes c ON c.Valor = p.NumeroCuenta
 			 WHERE REPLACE(REPLACE(REPLACE(p.TelefonoNegocio,'-',''),' ',''),'+','') LIKE @p0
@@ -2450,7 +2472,7 @@ async function actualizarCoberturaPacienteBot(idPaciente, cobertura) {
 		throw e;
 	}
 	if (cobertura?.omitido) {
-		return { idPaciente: id, cobertura: null, nombre: 'Particular', omitido: true };
+		return { idPaciente: id, cobertura: null, nombre: 'Particular', omitido: true, nAfiliado: null };
 	}
 	const valor = cobertura?.valor != null ? Number(cobertura.valor) : null;
 	if (!Number.isFinite(valor) || valor <= 0) {
@@ -2459,17 +2481,37 @@ async function actualizarCoberturaPacienteBot(idPaciente, cobertura) {
 		e.code = 'COBERTURA_NO_ENCONTRADA';
 		throw e;
 	}
-	await executeQuery(
-		`UPDATE dbo.imPacientes SET NumeroCuenta = @p0 WHERE IDPaciente = @p1`,
-		[
-			{ value: valor, type: 'Int' },
-			{ value: id, type: 'Int' },
-		],
-	);
+	const nAfiliadoRaw =
+		cobertura?.numeroAfiliado ?? cobertura?.nAfiliado ?? cobertura?.NumeroSSN ?? null;
+	const nAfiliado =
+		nAfiliadoRaw != null && String(nAfiliadoRaw).trim()
+			? String(nAfiliadoRaw).trim().slice(0, 40)
+			: null;
+
+	if (nAfiliado) {
+		await executeQuery(
+			`UPDATE dbo.imPacientes SET NumeroCuenta = @p0, NumeroSSN = @p2 WHERE IDPaciente = @p1`,
+			[
+				{ value: valor, type: 'Int' },
+				{ value: id, type: 'Int' },
+				{ value: nAfiliado, type: 'VarChar' },
+			],
+		);
+	} else {
+		await executeQuery(
+			`UPDATE dbo.imPacientes SET NumeroCuenta = @p0 WHERE IDPaciente = @p1`,
+			[
+				{ value: valor, type: 'Int' },
+				{ value: id, type: 'Int' },
+			],
+		);
+	}
 	return {
 		idPaciente: id,
 		cobertura: valor,
 		nombre: cobertura?.nombre || String(valor),
+		nAfiliado,
+		faltaAfiliado: !nAfiliado,
 	};
 }
 
@@ -2483,18 +2525,22 @@ async function mensajeListaCoberturas(limit = 12) {
 async function mensajePasoCobertura(pasoCfg, idPaciente) {
 	const pasoMsg =
 		pasoCfg?.mensajeUsuario ||
-		'Indicá tu obra social o cobertura médica. Si no tenés, escribí *Particular*.';
+		'Indicá tu obra social o cobertura médica y el *número de afiliado* de la credencial. Si no tenés, escribí *Particular*.';
 	let actual = '';
 	if (idPaciente) {
 		const rows = await executeQuery(
-			`SELECT TOP 1 c.RazonSocial
+			`SELECT TOP 1 c.RazonSocial,
+				LTRIM(RTRIM(ISNULL(CAST(p.NumeroSSN AS VARCHAR(40)), ''))) AS NumeroSSN
 			 FROM dbo.imPacientes p
 			 LEFT JOIN dbo.imClientes c ON c.Valor = p.NumeroCuenta
 			 WHERE p.IDPaciente = @p0`,
 			[{ value: Number(idPaciente), type: 'Int' }],
 		);
 		if (rows[0]?.RazonSocial) {
-			actual = `\n\nCobertura actual en ficha: *${String(rows[0].RazonSocial).trim()}*`;
+			const ssn = String(rows[0].NumeroSSN || '').trim();
+			actual = `\n\nCobertura actual en ficha: *${String(rows[0].RazonSocial).trim()}*${
+				ssn ? ` · Afiliado *${ssn}*` : ' · (sin número de afiliado)'
+			}`;
 		}
 	}
 	const lista = await mensajeListaCoberturas(10);

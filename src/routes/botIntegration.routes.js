@@ -35,6 +35,8 @@ router.get('/profesionales', ctrl.profesionales);
 
 router.get('/pacientes/buscar', ctrl.buscarPacientes);
 router.post('/pacientes', ctrl.crearPaciente);
+router.patch('/pacientes/:idPaciente/cobertura', ctrl.actualizarCobertura);
+router.post('/pacientes/:idPaciente/cobertura', ctrl.actualizarCobertura);
 
 router.get('/disponibilidad', ctrl.disponibilidad);
 

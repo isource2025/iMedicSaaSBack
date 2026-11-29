@@ -1,5 +1,6 @@
 const epicrisisService = require('../services/epicrisis.service');
 const epicrisisIaService = require('../services/epicrisisIa.service');
+const epicrisisIaJobs = require('../services/epicrisisIaJobs.service');
 const asistenteAuditoria = require('../asistente/auditoria');
 const { requireProfesional, quitarAutorDelBody } = require('../utils/sessionIdentity');
 const { statusDeError, mensajeDeError } = require('../utils/httpError');
@@ -166,6 +167,34 @@ const generarConIA = async (req, res) => {
 	}
 };
 
+const iniciarGeneracionIA = async (req, res) => {
+	try {
+		const idVisita = Number(req.params.idVisita || req.body?.IdVisita);
+		if (!Number.isFinite(idVisita) || idVisita <= 0) {
+			return res.status(400).json({ success: false, mensaje: 'idVisita inválido' });
+		}
+		const { trabajo, reutilizado } = epicrisisIaJobs.iniciar(req, idVisita);
+		return res.status(202).json({ success: true, data: trabajo, reutilizado });
+	} catch (err) {
+		console.error('[Epicrisis] IA iniciar:', err);
+		return res.status(err.statusCode || 500).json({
+			success: false,
+			mensaje: err.message || 'No se pudo iniciar la generación con IA',
+		});
+	}
+};
+
+const estadoGeneracionIA = async (req, res) => {
+	const trabajo = epicrisisIaJobs.obtener(req, req.params.idTrabajo);
+	if (!trabajo) {
+		return res.status(404).json({
+			success: false,
+			mensaje: 'La generación ya no está disponible (venció o se reinició el servidor)',
+		});
+	}
+	return res.json({ success: true, data: trabajo });
+};
+
 module.exports = {
 	listarPorVisita,
 	obtenerPorId,
@@ -173,4 +202,6 @@ module.exports = {
 	actualizar,
 	eliminar,
 	generarConIA,
+	iniciarGeneracionIA,
+	estadoGeneracionIA,
 };

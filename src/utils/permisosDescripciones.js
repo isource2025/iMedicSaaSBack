@@ -98,7 +98,11 @@ const SUBMODULOS = Object.freeze({
 	},
 	'ADMISION.NUEVA': {
 		descripcion: 'Nueva admisión: registrar el ingreso de un paciente.',
-		acciones: { CREAR: 'Registrar una nueva admisión' },
+		acciones: {
+			CREAR: 'Registrar una nueva admisión',
+			CAMBIAR_PACIENTE_INTERNACION:
+				'Cambiar el paciente de una admisión de internación ya existente (no ambulatorio)',
+		},
 	},
 	'ADMISION.TABLA': {
 		descripcion: 'Tabla de admisiones para consulta y exportación.',

@@ -17,6 +17,16 @@ const _ownEpicrisis = requirePropietario({
 });
 
 router.get(
+	'/ia-trabajos/:idTrabajo',
+	requirePermiso('INTERNACION.EPICRISIS.CREAR'),
+	epicrisisController.estadoGeneracionIA,
+);
+router.post(
+	'/:idVisita/generar-ia/segundo-plano',
+	requirePermiso('INTERNACION.EPICRISIS.CREAR'),
+	epicrisisController.iniciarGeneracionIA,
+);
+router.get(
 	'/:idVisita/generar-ia',
 	requirePermiso('INTERNACION.EPICRISIS.CREAR'),
 	epicrisisController.generarConIA,

@@ -386,6 +386,25 @@ async function quitar(valorPersonal, idServicio) {
 			{ value: sid, type: 'VarChar', length: ID_SERVICIO_LEN },
 		],
 	);
+	// Si se quitó el servicio que muestra la tabla, pasar al siguiente destino de bandeja.
+	const pers = await executeQuery(
+		`SELECT TOP 1 RTRIM(LTRIM(ISNULL(ValorServicio, ''))) AS ValorServicio
+		 FROM dbo.imPersonal WHERE Valor = @p0`,
+		[{ value: vp, type: 'Int' }],
+	).catch(() => []);
+	const actual = _code(pers?.[0]?.ValorServicio);
+	if (actual && actual.toUpperCase() === sid.toUpperCase()) {
+		const rest = await listar(vp);
+		const next = _code(rest?.[0]?.idServicio) || '';
+		await executeQuery(
+			`UPDATE dbo.imPersonal SET ValorServicio = @p1 WHERE Valor = @p0`,
+			[
+				{ value: vp, type: 'Int' },
+				{ value: next, type: 'VarChar', length: ID_SERVICIO_LEN },
+			],
+		).catch(() => {});
+		return rest;
+	}
 	return listar(vp);
 }
 
@@ -401,10 +420,12 @@ async function reemplazar(valorPersonal, servicios) {
 		{ value: vp, type: 'Int' },
 	]);
 	const seen = new Set();
+	const ordered = [];
 	for (const raw of servicios || []) {
 		const sid = _code(raw);
 		if (!sid || seen.has(sid.toUpperCase())) continue;
 		seen.add(sid.toUpperCase());
+		ordered.push(sid);
 		try {
 			await executeQuery(
 				`INSERT INTO dbo.imPersonalServicios (idPersonal, idServicio) VALUES (@p0, @p1)`,
@@ -427,15 +448,26 @@ async function reemplazar(valorPersonal, servicios) {
 			);
 		}
 	}
-	const first = [...seen][0];
-	if (first) {
-		await executeQuery(
-			`UPDATE dbo.imPersonal SET ValorServicio = @p1 WHERE Valor = @p0 AND (ValorServicio IS NULL OR LTRIM(RTRIM(ValorServicio)) = '')`,
-			[
-				{ value: vp, type: 'Int' },
-				{ value: first, type: 'VarChar', length: ID_SERVICIO_LEN },
-			],
-		).catch(() => {});
+	// La columna "Servicio" de la tabla de personal lee imPersonal.ValorServicio.
+	// Si el valor actual ya no está en la bandeja (o está vacío), sincronizar con el
+	// primer destino asignado; si sigue asignado, no tocar (respeta el principal).
+	if (ordered.length) {
+		const pers = await executeQuery(
+			`SELECT TOP 1 RTRIM(LTRIM(ISNULL(ValorServicio, ''))) AS ValorServicio
+			 FROM dbo.imPersonal WHERE Valor = @p0`,
+			[{ value: vp, type: 'Int' }],
+		).catch(() => []);
+		const actual = _code(pers?.[0]?.ValorServicio);
+		const actualOk = actual && seen.has(actual.toUpperCase());
+		if (!actualOk) {
+			await executeQuery(
+				`UPDATE dbo.imPersonal SET ValorServicio = @p1 WHERE Valor = @p0`,
+				[
+					{ value: vp, type: 'Int' },
+					{ value: ordered[0], type: 'VarChar', length: ID_SERVICIO_LEN },
+				],
+			).catch(() => {});
+		}
 	}
 	return listar(vp);
 }

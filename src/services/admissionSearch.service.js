@@ -4,6 +4,7 @@ const {
 	convertirFechaClarionADate,
 	convertirHoraClarionAString,
 } = require('../utils/dateUtils');
+const auditoria = require('./auditoria.service');
 
 /** Matrícula genérica de sistema/admin en legacy (no es médico de turno). */
 const MATRICULA_SISTEMA = 999999;
@@ -424,6 +425,17 @@ async function buscarAdmisiones({
       p.NumeroDocumento,
       p.NumeroHC,
       LTRIM(RTRIM(ISNULL(p.NumeroSSN, ''))) AS NumeroSSN,
+      LTRIM(RTRIM(ISNULL(sx.Descripcion, ''))) AS SexoDescripcion,
+      CASE
+        WHEN p.FechaNacimiento IS NULL OR p.FechaNacimiento <= 0 OR p.FechaNacimiento > 1000000 THEN NULL
+        ELSE CONVERT(varchar(10), DATEADD(day, p.FechaNacimiento, '1800-12-28'), 23)
+      END AS FechaNacimiento,
+      LTRIM(RTRIM(ISNULL(p.Domicilio, ''))) AS Domicilio,
+      LTRIM(RTRIM(ISNULL(CAST(p.TelefonoParticular AS VARCHAR(40)), ''))) AS Telefono,
+      COALESCE(
+        NULLIF(LTRIM(RTRIM(ISNULL(loc.NombreLocalidad, ''))), ''),
+        NULLIF(LTRIM(RTRIM(ISNULL(loc.Localidad, ''))), '')
+      ) AS Localidad,
       LTRIM(RTRIM(ISNULL(v.NUMEROINTERNACION, ''))) AS NumeroInternacion,
       ${centro.select},
       LTRIM(RTRIM(ISNULL(cli.RazonSocial, ''))) AS CoberturaOS,
@@ -477,6 +489,9 @@ async function buscarAdmisiones({
           ELSE NULLIF(NULLIF(LTRIM(RTRIM(v.ServicioHospital)), ''), '0')
         END
       ) AS ServicioEgresoDescripcion,
+      LTRIM(RTRIM(ISNULL(oa.RazonSocial, ''))) AS OrigenAdmisionDescripcion,
+      LTRIM(RTRIM(ISNULL(de.Descripcion, ''))) AS DisposicionEgresoDescripcion,
+      triage.IdClasificacionTriage AS IdClasificacionTriage,
       CASE
         WHEN UPPER(LTRIM(RTRIM(COALESCE(v.ClasePaciente, '')))) = 'A' THEN 'Ambulatorio'
         WHEN UPPER(LTRIM(RTRIM(COALESCE(v.ClasePaciente, '')))) = 'I' THEN 'Internado'
@@ -517,6 +532,8 @@ async function buscarAdmisiones({
       END AS DiasInternacion
     FROM imVisita v
     INNER JOIN imPacientes p ON v.IdPaciente = p.IdPaciente
+    LEFT JOIN dbo.imSexo sx ON p.Sexo = sx.Valor
+    LEFT JOIN dbo.imLocalidades loc ON p.ValorLocalidad = loc.Valor
     LEFT JOIN imTipoPaciente tp ON v.TipoPaciente = tp.Valor
     LEFT JOIN imEstadoAmbulatorio ea ON v.EstadoAmbulatorio = ea.Valor
     LEFT JOIN imDiagnosticos d ON LTRIM(RTRIM(ISNULL(v.Diagnostico, ''))) = LTRIM(RTRIM(ISNULL(d.CodigoOMS, '')))
@@ -543,6 +560,16 @@ async function buscarAdmisiones({
         CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(hc.ValorEstadoCama, '')))) = 'O' THEN 0 ELSE 1 END
     ) bed
     LEFT JOIN imSectores secBed ON LTRIM(RTRIM(ISNULL(bed.ValorSector, ''))) = LTRIM(RTRIM(ISNULL(secBed.Valor, '')))
+    LEFT JOIN dbo.imCentroAsistencial oa ON v.ORIGENADMISION = oa.Valor
+    LEFT JOIN dbo.imDisposicionEgreso de ON TRY_CAST(v.DISPOSICIONEGRESO AS int) = TRY_CAST(de.Valor AS int)
+    OUTER APPLY (
+      SELECT TOP 1 t.IdClasificacionTriage
+      FROM dbo.imTurnos t
+      WHERE t.NumeroVisita = v.NumeroVisita
+        AND t.IdClasificacionTriage IS NOT NULL
+        AND TRY_CAST(t.IdClasificacionTriage AS int) BETWEEN 1 AND 5
+      ORDER BY t.IdTurno DESC
+    ) triage
     ${whereClause}
     ORDER BY ${
       visitaExactaParam >= 0
@@ -1891,10 +1918,21 @@ async function obtenerCatalogosAdmision(clienteId) {
   };
 }
 
+/** Clases Clarion con cama / internación: Internado (I) y Hospital de día (H). */
+function _esClaseInternacion(clase) {
+  const v = String(clase || '').trim().toUpperCase();
+  return v === 'I' || v === 'H';
+}
+
 /**
  * Actualiza campos de "Datos Principales" en imVisita.
+ * Opcional: `body.idPaciente` reasigna la visita (solo internación I/H, con permiso en el controller).
+ *
+ * @param {number} numeroVisita
+ * @param {object} body
+ * @param {{ permitirCambioPaciente?: boolean, actor?: number|null, ip?: string|null }} [opts]
  */
-async function actualizarDatosPrincipales(numeroVisita, body = {}) {
+async function actualizarDatosPrincipales(numeroVisita, body = {}, opts = {}) {
   const nv = Number(numeroVisita);
   if (!Number.isFinite(nv) || nv <= 0) {
     const err = new Error('numeroVisita inválido');
@@ -1903,7 +1941,17 @@ async function actualizarDatosPrincipales(numeroVisita, body = {}) {
   }
 
   const existing = await executeQuery(
-    `SELECT TOP 1 NUMEROVISITA, FECHAADMISIONS FROM dbo.imVisita WHERE NUMEROVISITA = @param0`,
+    `
+      SELECT TOP 1
+        v.NUMEROVISITA,
+        v.FECHAADMISIONS,
+        v.IDPACIENTE,
+        LTRIM(RTRIM(ISNULL(v.CLASEPACIENTE, ''))) AS CLASEPACIENTE,
+        LTRIM(RTRIM(ISNULL(pAntes.ApellidoyNombre, ''))) AS PacienteAntesNombre
+      FROM dbo.imVisita v
+      LEFT JOIN dbo.imPacientes pAntes ON pAntes.IdPaciente = v.IDPACIENTE
+      WHERE v.NUMEROVISITA = @param0
+    `,
     [{ value: nv }],
   );
   if (!existing?.length) {
@@ -1912,7 +1960,79 @@ async function actualizarDatosPrincipales(numeroVisita, body = {}) {
     throw err;
   }
 
-  let fechaAdmision = existing[0].FECHAADMISIONS;
+  const row = existing[0];
+  const idPacienteActual = Number(row.IDPACIENTE) || 0;
+  const idPacienteBody =
+    body.idPaciente != null && body.idPaciente !== ''
+      ? _toIntOrNull(body.idPaciente)
+      : null;
+  const cambiaPaciente =
+    idPacienteBody != null && idPacienteBody > 0 && idPacienteBody !== idPacienteActual;
+
+  if (cambiaPaciente) {
+    if (!opts.permitirCambioPaciente) {
+      const err = new Error(
+        'No tenés permiso para cambiar el paciente de una admisión de internación',
+      );
+      err.statusCode = 403;
+      throw err;
+    }
+    if (!_esClaseInternacion(row.CLASEPACIENTE)) {
+      const err = new Error(
+        'Solo se puede cambiar el paciente en admisiones de internación (clase I o H)',
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+    const pacOk = await executeQuery(
+      `SELECT TOP 1 IdPaciente, LTRIM(RTRIM(ISNULL(ApellidoyNombre, ''))) AS Nombre
+       FROM dbo.imPacientes WHERE IdPaciente = @param0`,
+      [{ value: idPacienteBody, type: 'Int' }],
+    );
+    if (!pacOk?.length) {
+      const err = new Error('El paciente indicado no existe');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    await executeQuery(
+      `UPDATE dbo.imVisita SET IDPACIENTE = @param1 WHERE NUMEROVISITA = @param0`,
+      [
+        { value: nv, type: 'Int' },
+        { value: idPacienteBody, type: 'Int' },
+      ],
+    );
+    // Alinear requisitos de la visita (Clarion a veces deja IdPaciente vacío o desfasado).
+    try {
+      await executeQuery(
+        `UPDATE dbo.imVisitaRequisitos SET IdPaciente = @param1 WHERE NumeroVisita = @param0`,
+        [
+          { value: nv, type: 'Int' },
+          { value: idPacienteBody, type: 'Int' },
+        ],
+      );
+    } catch (e) {
+      console.warn('[actualizarDatosPrincipales] imVisitaRequisitos:', e.message);
+    }
+
+    await auditoria.registrarSeguro({
+      idEmpresa: Number(getTenantId()) || 0,
+      modulo: 'ADMISION',
+      entidad: 'VISITA',
+      idEntidad: String(nv),
+      accion: 'CAMBIAR_PACIENTE',
+      actor: opts.actor != null ? Number(opts.actor) : null,
+      ip: opts.ip || null,
+      detalle: {
+        idPacienteAntes: idPacienteActual || null,
+        idPacienteDespues: idPacienteBody,
+        nombreAntes: String(row.PacienteAntesNombre || '').trim() || null,
+        nombreDespues: String(pacOk[0].Nombre || '').trim() || null,
+      },
+    });
+  }
+
+  let fechaAdmision = row.FECHAADMISIONS;
   const fechaStr = _trimStr(body.fechaAdmision);
   const horaStr = _trimStr(body.horaAdmision);
   if (fechaStr) {
