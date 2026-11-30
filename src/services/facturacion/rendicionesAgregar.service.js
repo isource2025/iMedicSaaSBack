@@ -66,7 +66,7 @@ function fechaIso(v, nombre) {
 	return t;
 }
 
-async function rendicionAbierta(id) {
+async function rendicionAbierta(id, { exigirValorizacion = true, verbo = 'agregar admisiones' } = {}) {
 	const filas = await executeQuery(
 		`SELECT r.IdRendicion, r.idCliente, r.idConvenio, ISNULL(r.FechaCierre, 0) AS FechaCierre,
 		        CASE WHEN OBJECT_ID('dbo.fnValorizaPractica') IS NULL THEN 0 ELSE 1 END AS HayValorizacion
@@ -75,12 +75,36 @@ async function rendicionAbierta(id) {
 	);
 	const r = filas[0];
 	if (!r) throw errorHttp('La rendición no existe', 404);
-	if (num(r.FechaCierre) > 0) throw errorHttp('La rendición está cerrada: no se pueden agregar admisiones', 409);
-	if (!num(r.HayValorizacion)) {
+	if (num(r.FechaCierre) > 0) throw errorHttp(`La rendición está cerrada: no se puede ${verbo}`, 409);
+	if (exigirValorizacion && !num(r.HayValorizacion)) {
 		throw errorHttp('Esta empresa no tiene instalada la valorización (dbo.fnValorizaPractica). Pedí que la instalen.', 409);
 	}
 	return { id, idCliente: num(r.idCliente), idConvenio: num(r.idConvenio) };
 }
+
+/** Recalcula los totales de la cabecera desde imFacDetalle. */
+const sqlRecalcCabecera = (aliasId = '@id') => `
+	UPDATE r SET
+		Honorarios = t.H, Gastos = t.G, Medicamentos = t.M, OtrosServicios = t.O, Visitas = t.V
+	 FROM dbo.imRendiciones r
+	 CROSS APPLY (
+		SELECT ISNULL(SUM(CASE WHEN TIPOPRESTACION = 'H' THEN IMPORTE_FINAL END), 0) AS H,
+		       ISNULL(SUM(CASE WHEN TIPOPRESTACION = 'G' THEN IMPORTE_FINAL END), 0) AS G,
+		       ISNULL(SUM(CASE WHEN TIPOPRESTACION = 'M' THEN IMPORTE_FINAL END), 0) AS M,
+		       ISNULL(SUM(CASE WHEN TIPOPRESTACION NOT IN ('H', 'G', 'M') THEN IMPORTE_FINAL END), 0) AS O,
+		       COUNT(DISTINCT NUMEROVISITA) AS V
+		FROM dbo.imFacDetalle WHERE IDFACTURA = r.IdRendicion
+	 ) t
+	 WHERE r.IdRendicion = ${aliasId}`;
+
+/** Libera las marcas de origen apuntadas a esos IDDETALLE (vuelven a ser facturables). */
+const sqlLiberarOrigen = (tablaDel = '@del') => `
+	UPDATE p SET Factura = 0, Status = 0
+	 FROM dbo.imFacPracticas p WHERE p.Factura IN (SELECT IdDetalle FROM ${tablaDel});
+	 UPDATE fp SET Factura = 0, Status = 0
+	 FROM dbo.imFacProfesionales fp WHERE fp.Factura IN (SELECT IdDetalle FROM ${tablaDel});
+	 UPDATE m SET IDFactura = 0
+	 FROM dbo.imInterCtrlMedicamento m WHERE m.IDFactura IN (SELECT IdDetalle FROM ${tablaDel})`;
 
 // ─── Pendientes por visita ─────────────────────────────────────────────────
 
@@ -120,7 +144,7 @@ async function buscarAdmisiones(idCrudo, query = {}) {
 	if (egresoDesde) filtros.push(`ISNULL(v.FECHAEGRESO, 0) >= ${prm.p(convertirFechaAClarion(egresoDesde), 'Int')}`);
 	if (egresoHasta) filtros.push(`ISNULL(v.FECHAEGRESO, 0) BETWEEN 1 AND ${prm.p(convertirFechaAClarion(egresoHasta), 'Int')}`);
 
-	const soloPendientes = !(query.soloPendientes === '0' || query.soloPendientes === 'false');
+	// Solo pendientes: lo ya valorizado en alguna rendición no vuelve a aparecer.
 	const filas = await executeQuery(
 		`SELECT TOP ${MAX_ADMISIONES + 1} v.NUMEROVISITA, v.IDPACIENTE, RTRIM(pac.ApellidoyNombre) AS Paciente,
 		        pac.NumeroDocumento, RTRIM(ISNULL(pac.TipoDocumento, '')) AS TipoDocumento,
@@ -135,7 +159,7 @@ async function buscarAdmisiones(idCrudo, query = {}) {
 		              WHERE p.NumeroVisita = v.NUMEROVISITA AND ${PEND_H}) h
 		 OUTER APPLY (SELECT COUNT(*) AS n FROM dbo.imInterCtrlMedicamento m WHERE m.NumeroVisita = v.NUMEROVISITA AND ${PEND_M}) m
 		 WHERE ${filtros.join(' AND ')}
-		 ${soloPendientes ? 'AND (g.n + h.n + m.n) > 0' : ''}
+		   AND (g.n + h.n + m.n) > 0
 		 ORDER BY v.FECHAADMISIONS, v.NUMEROVISITA`,
 		prm.lista,
 	);
@@ -355,18 +379,7 @@ async function confirmar(idCrudo, body = {}, ctx = {}) {
 		 UPDATE m SET IDFactura = i.IdDetalle
 		 FROM dbo.imInterCtrlMedicamento m JOIN @ins i ON i.Tipo = 'M' AND i.IdOrigen = m.IDCtrlMedica;
 
-		 UPDATE r SET
-			Honorarios = t.H, Gastos = t.G, Medicamentos = t.M, OtrosServicios = t.O, Visitas = t.V
-		 FROM dbo.imRendiciones r
-		 CROSS APPLY (
-			SELECT ISNULL(SUM(CASE WHEN TIPOPRESTACION = 'H' THEN IMPORTE_FINAL END), 0) AS H,
-			       ISNULL(SUM(CASE WHEN TIPOPRESTACION = 'G' THEN IMPORTE_FINAL END), 0) AS G,
-			       ISNULL(SUM(CASE WHEN TIPOPRESTACION = 'M' THEN IMPORTE_FINAL END), 0) AS M,
-			       ISNULL(SUM(CASE WHEN TIPOPRESTACION NOT IN ('H', 'G', 'M') THEN IMPORTE_FINAL END), 0) AS O,
-			       COUNT(DISTINCT NUMEROVISITA) AS V
-			FROM dbo.imFacDetalle WHERE IDFACTURA = r.IdRendicion
-		 ) t
-		 WHERE r.IdRendicion = @id;
+		 ${sqlRecalcCabecera('@id')};
 
 		 COMMIT;
 
@@ -407,4 +420,146 @@ async function confirmar(idCrudo, body = {}, ctx = {}) {
 	return resultado;
 }
 
-module.exports = { buscarAdmisiones, desglose, confirmar };
+/**
+ * Quita de la rendición todas las prestaciones de una admisión y libera las
+ * marcas de origen (vuelven a aparecer al agregar). Solo rendiciones abiertas
+ * sin facturas ni liquidaciones.
+ */
+async function quitarAdmision(idCrudo, visitaCruda, ctx = {}) {
+	const r = await rendicionAbierta(entero(idCrudo, 'Rendición'), {
+		exigirValorizacion: false,
+		verbo: 'quitar admisiones',
+	});
+	const visita = entero(visitaCruda, 'N° de admisión');
+	if (visita <= 0) throw errorHttp('N° de admisión inválido');
+
+	const res = await executeQuery(
+		`SET XACT_ABORT ON;
+		 DECLARE @id INT = @p0, @visita INT = @p1;
+		 BEGIN TRAN;
+
+		 IF NOT EXISTS (SELECT 1 FROM dbo.imRendiciones WITH (UPDLOCK) WHERE IdRendicion = @id AND ISNULL(FechaCierre, 0) = 0)
+		 BEGIN
+			ROLLBACK;
+			SELECT CAST(1 AS BIT) AS Cerrada, CAST(0 AS BIT) AS Bloqueada, 0 AS Borradas;
+			RETURN;
+		 END
+		 IF EXISTS (SELECT 1 FROM dbo.imFacturas WHERE IdRendicion = @id)
+		    OR EXISTS (SELECT 1 FROM dbo.FacturacionProfDetalle WHERE IdRendicion = @id)
+		 BEGIN
+			ROLLBACK;
+			SELECT CAST(0 AS BIT) AS Cerrada, CAST(1 AS BIT) AS Bloqueada, 0 AS Borradas;
+			RETURN;
+		 END
+
+		 DECLARE @del TABLE (IdDetalle INT PRIMARY KEY);
+		 INSERT @del SELECT d.IDDETALLE
+		 FROM dbo.imFacDetalle d WITH (UPDLOCK, HOLDLOCK)
+		 WHERE d.IDFACTURA = @id AND d.NUMEROVISITA = @visita;
+
+		 ${sqlLiberarOrigen('@del')}
+
+		 DELETE d FROM dbo.imFacDetalle d WHERE d.IDDETALLE IN (SELECT IdDetalle FROM @del);
+
+		 ${sqlRecalcCabecera('@id')};
+
+		 COMMIT;
+		 SELECT CAST(0 AS BIT) AS Cerrada, CAST(0 AS BIT) AS Bloqueada, COUNT(*) AS Borradas FROM @del;`,
+		[
+			{ value: r.id, type: 'Int' },
+			{ value: visita, type: 'Int' },
+		],
+	);
+
+	const fila = res[res.length - 1] || {};
+	if (fila.Cerrada) throw errorHttp('La rendición está cerrada: no se puede quitar la admisión', 409);
+	if (fila.Bloqueada) {
+		throw errorHttp('No se puede quitar: la rendición ya tiene facturas emitidas o liquidaciones', 409);
+	}
+	const borradas = num(fila.Borradas);
+	if (!borradas) throw errorHttp('Esa admisión no tiene prestaciones en esta rendición', 404);
+
+	await auditoria.registrarSeguro({
+		idEmpresa: Number(getTenantId()) || 0,
+		modulo: 'FACTURACION',
+		entidad: 'RENDICION',
+		idEntidad: r.id,
+		accion: 'QUITAR_ADMISION',
+		actor: ctx?.actor,
+		ip: ctx?.ip,
+		detalle: { visita, borradas },
+	});
+	return { visita, borradas };
+}
+
+/**
+ * Quita una prestación puntual y libera su marca de origen.
+ */
+async function quitarLinea(idCrudo, idDetalleCrudo, ctx = {}) {
+	const r = await rendicionAbierta(entero(idCrudo, 'Rendición'), {
+		exigirValorizacion: false,
+		verbo: 'quitar prestaciones',
+	});
+	const idDetalle = entero(idDetalleCrudo, 'Prestación');
+	if (idDetalle <= 0) throw errorHttp('Prestación inválida');
+
+	const res = await executeQuery(
+		`SET XACT_ABORT ON;
+		 DECLARE @id INT = @p0, @det INT = @p1;
+		 BEGIN TRAN;
+
+		 IF NOT EXISTS (SELECT 1 FROM dbo.imRendiciones WITH (UPDLOCK) WHERE IdRendicion = @id AND ISNULL(FechaCierre, 0) = 0)
+		 BEGIN
+			ROLLBACK;
+			SELECT CAST(1 AS BIT) AS Cerrada, CAST(0 AS BIT) AS Bloqueada, 0 AS Borradas, 0 AS NumeroVisita;
+			RETURN;
+		 END
+		 IF EXISTS (SELECT 1 FROM dbo.imFacturas WHERE IdRendicion = @id)
+		    OR EXISTS (SELECT 1 FROM dbo.FacturacionProfDetalle WHERE IdRendicion = @id)
+		 BEGIN
+			ROLLBACK;
+			SELECT CAST(0 AS BIT) AS Cerrada, CAST(1 AS BIT) AS Bloqueada, 0 AS Borradas, 0 AS NumeroVisita;
+			RETURN;
+		 END
+
+		 DECLARE @del TABLE (IdDetalle INT PRIMARY KEY, NumeroVisita INT);
+		 INSERT @del SELECT d.IDDETALLE, d.NUMEROVISITA
+		 FROM dbo.imFacDetalle d WITH (UPDLOCK, HOLDLOCK)
+		 WHERE d.IDFACTURA = @id AND d.IDDETALLE = @det;
+
+		 ${sqlLiberarOrigen('@del')}
+
+		 DELETE d FROM dbo.imFacDetalle d WHERE d.IDDETALLE IN (SELECT IdDetalle FROM @del);
+
+		 ${sqlRecalcCabecera('@id')};
+
+		 COMMIT;
+		 SELECT CAST(0 AS BIT) AS Cerrada, CAST(0 AS BIT) AS Bloqueada,
+		        COUNT(*) AS Borradas, ISNULL(MAX(NumeroVisita), 0) AS NumeroVisita FROM @del;`,
+		[
+			{ value: r.id, type: 'Int' },
+			{ value: idDetalle, type: 'Int' },
+		],
+	);
+
+	const fila = res[res.length - 1] || {};
+	if (fila.Cerrada) throw errorHttp('La rendición está cerrada: no se puede quitar la prestación', 409);
+	if (fila.Bloqueada) {
+		throw errorHttp('No se puede quitar: la rendición ya tiene facturas emitidas o liquidaciones', 409);
+	}
+	if (!num(fila.Borradas)) throw errorHttp('La prestación no está en esta rendición', 404);
+
+	await auditoria.registrarSeguro({
+		idEmpresa: Number(getTenantId()) || 0,
+		modulo: 'FACTURACION',
+		entidad: 'RENDICION',
+		idEntidad: r.id,
+		accion: 'QUITAR_LINEA',
+		actor: ctx?.actor,
+		ip: ctx?.ip,
+		detalle: { idDetalle, visita: num(fila.NumeroVisita) },
+	});
+	return { idDetalle, visita: num(fila.NumeroVisita), borradas: 1 };
+}
+
+module.exports = { buscarAdmisiones, desglose, confirmar, quitarAdmision, quitarLinea };

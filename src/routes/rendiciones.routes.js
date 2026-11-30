@@ -27,6 +27,8 @@ router.get('/:id/facturas', ver, c.facturas);
 router.get('/:id/agregar/admisiones', gestionar, c.buscarAdmisiones);
 router.post('/:id/agregar/desglose', gestionar, c.desgloseAgregar);
 router.post('/:id/agregar', gestionar, c.confirmarAgregar);
+router.delete('/:id/visitas/:visita', gestionar, c.quitarAdmision);
+router.delete('/:id/lineas/:idDetalle', gestionar, c.quitarLinea);
 router.get('/:id/reporte-resumen', exportar, c.reporteResumen);
 router.get('/:id/reporte-detalle', exportar, c.reporteDetalle);
 router.get('/:id/reporte-profesional', exportar, c.reporteProfesional);

@@ -43,6 +43,12 @@ module.exports = {
 	confirmarAgregar: manejar('Error al agregar las admisiones a la rendición', (req) =>
 		agregarService.confirmar(req.params.id, req.body, ctx(req)),
 	),
+	quitarAdmision: manejar('Error al quitar la admisión de la rendición', (req) =>
+		agregarService.quitarAdmision(req.params.id, req.params.visita, ctx(req)),
+	),
+	quitarLinea: manejar('Error al quitar la prestación de la rendición', (req) =>
+		agregarService.quitarLinea(req.params.id, req.params.idDetalle, ctx(req)),
+	),
 	reporteResumen: manejar('Error al generar el resumen de la rendición', (req) =>
 		rendicionesService.reporteResumen(req.params.id, req.query),
 	),
