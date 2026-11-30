@@ -122,7 +122,8 @@ async function buscarAdmisiones(idCrudo, query = {}) {
 	const prm = parametros();
 	const filtros = [`v.CLIENTE = ${prm.p(r.idCliente, 'Int')}`];
 
-	if (texto(query.visita)) filtros.push(`v.NUMEROVISITA = ${prm.p(entero(query.visita, 'N° de admisión'), 'Int')}`);
+	const porVisita = texto(query.visita) !== '';
+	if (porVisita) filtros.push(`v.NUMEROVISITA = ${prm.p(entero(query.visita, 'N° de admisión'), 'Int')}`);
 	if (texto(query.paciente)) filtros.push(`v.IDPACIENTE = ${prm.p(entero(query.paciente, 'ID de paciente'), 'Int')}`);
 	if (texto(query.documento)) {
 		filtros.push(`pac.NumeroDocumento = ${prm.p(entero(query.documento, 'Documento'), 'Int')}`);
@@ -135,14 +136,18 @@ async function buscarAdmisiones(idCrudo, query = {}) {
 	}
 	if (texto(query.clase)) filtros.push(`RTRIM(v.CLASEPACIENTE) = ${prm.p(texto(query.clase).slice(0, 1), 'Char', 1)}`);
 
-	const ingresoDesde = fechaIso(query.ingresoDesde, 'Fecha de ingreso desde');
-	const ingresoHasta = fechaIso(query.ingresoHasta, 'Fecha de ingreso hasta');
-	if (ingresoDesde) filtros.push(`v.FECHAADMISIONS >= ${prm.p(ingresoDesde, 'VarChar', 10)}`);
-	if (ingresoHasta) filtros.push(`v.FECHAADMISIONS < DATEADD(DAY, 1, CONVERT(DATE, ${prm.p(ingresoHasta, 'VarChar', 10)}))`);
-	const egresoDesde = fechaIso(query.egresoDesde, 'Fecha de egreso desde');
-	const egresoHasta = fechaIso(query.egresoHasta, 'Fecha de egreso hasta');
-	if (egresoDesde) filtros.push(`ISNULL(v.FECHAEGRESO, 0) >= ${prm.p(convertirFechaAClarion(egresoDesde), 'Int')}`);
-	if (egresoHasta) filtros.push(`ISNULL(v.FECHAEGRESO, 0) BETWEEN 1 AND ${prm.p(convertirFechaAClarion(egresoHasta), 'Int')}`);
+	// Si buscan un N° de admisión concreto, no aplicar rangos de fecha: la admisión
+	// puede ser de otro mes que el período de la rendición (caso típico al re-agregar).
+	if (!porVisita) {
+		const ingresoDesde = fechaIso(query.ingresoDesde, 'Fecha de ingreso desde');
+		const ingresoHasta = fechaIso(query.ingresoHasta, 'Fecha de ingreso hasta');
+		if (ingresoDesde) filtros.push(`v.FECHAADMISIONS >= ${prm.p(ingresoDesde, 'VarChar', 10)}`);
+		if (ingresoHasta) filtros.push(`v.FECHAADMISIONS < DATEADD(DAY, 1, CONVERT(DATE, ${prm.p(ingresoHasta, 'VarChar', 10)}))`);
+		const egresoDesde = fechaIso(query.egresoDesde, 'Fecha de egreso desde');
+		const egresoHasta = fechaIso(query.egresoHasta, 'Fecha de egreso hasta');
+		if (egresoDesde) filtros.push(`ISNULL(v.FECHAEGRESO, 0) >= ${prm.p(convertirFechaAClarion(egresoDesde), 'Int')}`);
+		if (egresoHasta) filtros.push(`ISNULL(v.FECHAEGRESO, 0) BETWEEN 1 AND ${prm.p(convertirFechaAClarion(egresoHasta), 'Int')}`);
+	}
 
 	// Solo pendientes: lo ya valorizado en alguna rendición no vuelve a aparecer.
 	const filas = await executeQuery(
