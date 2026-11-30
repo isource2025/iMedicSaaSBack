@@ -6,9 +6,10 @@
  * M medicamentos, Y otros). Los totales de la cabecera son la suma de esas
  * líneas por tipo y Visitas es la cantidad de visitas distintas.
  *
- * La web no valoriza: las líneas las escribe el sistema de escritorio. Acá se
- * consulta, se da de alta la cabecera vacía, se editan sus datos y se borran
- * solo las vacías. Ver docs/FACTURACION_RENDICIONES.md.
+ * Acá se consulta, se da de alta la cabecera vacía, se editan sus datos y se
+ * borran solo las vacías. Las líneas las escribe el sistema de escritorio o
+ * "Agregar admisiones" (rendicionesAgregar.service.js, valoriza con
+ * dbo.fnValorizaPractica). Ver docs/FACTURACION_RENDICIONES.md.
  */
 const { executeQuery } = require('../../models/db');
 const { getTenantId } = require('../../context/tenantContext');

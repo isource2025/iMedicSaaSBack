@@ -2,6 +2,7 @@
  * Facturación > Rendiciones: cabecera (imRendiciones) y su detalle valorizado (imFacDetalle).
  */
 const rendicionesService = require('../services/facturacion/rendiciones.service');
+const agregarService = require('../services/facturacion/rendicionesAgregar.service');
 const { statusDeError, mensajeDeError } = require('../utils/httpError');
 const { firma } = require('../identidad/contrato');
 
@@ -35,6 +36,13 @@ module.exports = {
 		rendicionesService.lineas(req.params.id, req.query),
 	),
 	facturas: manejar('Error al obtener las facturas de la rendición', (req) => rendicionesService.facturas(req.params.id)),
+	buscarAdmisiones: manejar('Error al buscar admisiones para la rendición', (req) =>
+		agregarService.buscarAdmisiones(req.params.id, req.query),
+	),
+	desgloseAgregar: manejar('Error al valorizar las admisiones', (req) => agregarService.desglose(req.params.id, req.body)),
+	confirmarAgregar: manejar('Error al agregar las admisiones a la rendición', (req) =>
+		agregarService.confirmar(req.params.id, req.body, ctx(req)),
+	),
 	reporteResumen: manejar('Error al generar el resumen de la rendición', (req) =>
 		rendicionesService.reporteResumen(req.params.id, req.query),
 	),

@@ -224,7 +224,10 @@ const SUBMODULOS = Object.freeze({
 	'FACTURACION.CONVENIOS': { descripcion: 'Convenios con obras sociales y coberturas.' },
 	'FACTURACION.RENDICIONES': {
 		descripcion: 'Rendiciones de facturación a obras sociales.',
-		acciones: { EXPORTAR: 'Descargar las rendiciones' },
+		acciones: {
+			EXPORTAR: 'Descargar las rendiciones',
+			GESTIONAR: 'Agregar admisiones: valorizar y grabar prestaciones en la rendición (solo administradores)',
+		},
 	},
 	'FACTURACION.LIQUIDACIONES': {
 		descripcion: 'Liquidaciones de las obras sociales.',

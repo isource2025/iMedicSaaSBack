@@ -11,6 +11,7 @@ const crear = requirePermiso('FACTURACION.RENDICIONES.CREAR');
 const editar = requirePermiso('FACTURACION.RENDICIONES.EDITAR');
 const eliminar = requirePermiso('FACTURACION.RENDICIONES.ELIMINAR');
 const exportar = requirePermiso('FACTURACION.RENDICIONES.EXPORTAR');
+const gestionar = requirePermiso('FACTURACION.RENDICIONES.GESTIONAR');
 
 // Solo se borran rendiciones vacías (ver docs/FACTURACION_RENDICIONES.md).
 router.get('/catalogos', ver, c.catalogos);
@@ -23,6 +24,9 @@ router.delete('/:id', eliminar, c.eliminar);
 router.get('/:id/visitas', ver, c.visitas);
 router.get('/:id/lineas', ver, c.lineas);
 router.get('/:id/facturas', ver, c.facturas);
+router.get('/:id/agregar/admisiones', gestionar, c.buscarAdmisiones);
+router.post('/:id/agregar/desglose', gestionar, c.desgloseAgregar);
+router.post('/:id/agregar', gestionar, c.confirmarAgregar);
 router.get('/:id/reporte-resumen', exportar, c.reporteResumen);
 router.get('/:id/reporte-detalle', exportar, c.reporteDetalle);
 router.get('/:id/reporte-profesional', exportar, c.reporteProfesional);
