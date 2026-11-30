@@ -11,6 +11,29 @@ const { ahoraWallArgentinaParaSql, fechaHisWallIso } = require('../utils/dateUti
 
 const FILE_SERVER_TIMEOUT_MS = Number(process.env.FILE_SERVER_TIMEOUT_MS || 180000);
 
+/** Nombre de quien subió: imPassword.Apellido+Nombres, si vacío imPersonal.ApellidoNombre. */
+const SQL_NOMBRE_OPERADOR_ADJUNTO = `
+            (
+              SELECT TOP 1 x.Nombre
+              FROM (
+                SELECT 0 AS Ord,
+                       LTRIM(RTRIM(ISNULL(p0.Apellido, '') + ' ' + ISNULL(p0.Nombres, ''))) AS Nombre
+                FROM dbo.imPassword p0
+                WHERE p0.CodOperador = a.IdOperador OR p0.ValorPersonal = a.IdOperador
+                UNION ALL
+                SELECT 1,
+                       LTRIM(RTRIM(ISNULL(per.ApellidoNombre, '')))
+                FROM dbo.imPersonal per
+                WHERE per.Valor = a.IdOperador
+                   OR per.Valor IN (
+                        SELECT TOP 1 p1.ValorPersonal FROM dbo.imPassword p1
+                        WHERE p1.CodOperador = a.IdOperador OR p1.ValorPersonal = a.IdOperador
+                      )
+              ) x
+              WHERE NULLIF(LTRIM(RTRIM(x.Nombre)), '') IS NOT NULL
+              ORDER BY x.Ord
+            ) AS NombreOperador`;
+
 /**
  * Ruta en PatchServidor: Clarion abre ESTA columna (no Patch).
  * En Vidal tiene que ser UNC \\SERVER\Imagenes\Vidal\… — si queda E:\imagenes\vidal
@@ -438,14 +461,8 @@ class AdjuntosService {
             LTRIM(RTRIM(t.desctipoimagen)) AS TipoImagenNombre,
             a.Fecha,
             a.IdOperador,
-            LTRIM(RTRIM(ISNULL(p.Apellido, '') + ' ' + ISNULL(p.Nombres, ''))) AS NombreOperador
+            ${SQL_NOMBRE_OPERADOR_ADJUNTO}
           FROM imPedidosEstudiosAdjuntos a
-          OUTER APPLY (
-            SELECT TOP 1 p0.Apellido, p0.Nombres
-            FROM imPassword p0
-            WHERE p0.CodOperador = a.IdOperador OR p0.ValorPersonal = a.IdOperador
-            ORDER BY CASE WHEN p0.CodOperador = a.IdOperador THEN 0 ELSE 1 END
-          ) p
           LEFT JOIN hctiposimagenes t ON a.idtipoimagen = t.tipoimagen
           WHERE a.NumeroVisita = @p0
           ORDER BY a.Fecha DESC
@@ -481,14 +498,8 @@ class AdjuntosService {
             LTRIM(RTRIM(t.desctipoimagen)) AS TipoImagenNombre,
             a.Fecha,
             a.IdOperador,
-            LTRIM(RTRIM(ISNULL(p.Apellido, '') + ' ' + ISNULL(p.Nombres, ''))) AS NombreOperador
+            ${SQL_NOMBRE_OPERADOR_ADJUNTO}
           FROM imPedidosEstudiosAdjuntos a
-          OUTER APPLY (
-            SELECT TOP 1 p0.Apellido, p0.Nombres
-            FROM imPassword p0
-            WHERE p0.CodOperador = a.IdOperador OR p0.ValorPersonal = a.IdOperador
-            ORDER BY CASE WHEN p0.CodOperador = a.IdOperador THEN 0 ELSE 1 END
-          ) p
           LEFT JOIN hctiposimagenes t ON a.idtipoimagen = t.tipoimagen
           WHERE a.IdTurno = @p0
              OR a.NumeroVisita IN (
@@ -600,14 +611,8 @@ class AdjuntosService {
             a.PatchServidor,
             a.Fecha,
             a.IdOperador,
-            LTRIM(RTRIM(ISNULL(p.Apellido, '') + ' ' + ISNULL(p.Nombres, ''))) AS NombreOperador
+            ${SQL_NOMBRE_OPERADOR_ADJUNTO}
           FROM imPedidosEstudiosAdjuntos a
-          OUTER APPLY (
-            SELECT TOP 1 p0.Apellido, p0.Nombres
-            FROM imPassword p0
-            WHERE p0.CodOperador = a.IdOperador OR p0.ValorPersonal = a.IdOperador
-            ORDER BY CASE WHEN p0.CodOperador = a.IdOperador THEN 0 ELSE 1 END
-          ) p
           WHERE a.IdAdjunto = @p0
         `,
         [{ value: idAdjunto, type: 'Int' }],
