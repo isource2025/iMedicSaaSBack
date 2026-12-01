@@ -66,19 +66,33 @@ function anotar(texto) {
 	if (s.rastro.length > MAX_RASTRO) s.rastro.shift();
 }
 
-/** Mide una promesa y la acumula en la categoría indicada. Errores y consultas lentas van al rastro. */
-async function medir(categoria, fn) {
+/** Tablas de FROM/JOIN de un SQL ("imFacPracticas+imSectores"): dice qué consulta fue, sin valores. */
+function tablasDe(sql) {
+	const nombres = [];
+	for (const m of String(sql || '').matchAll(/\b(?:FROM|JOIN)\s+((?:\[?\w+\]?\.)*\[?#?\w+\]?)/gi)) {
+		const n = m[1].replace(/[[\]]/g, '').split('.').pop();
+		if (!nombres.includes(n)) nombres.push(n);
+	}
+	return nombres.slice(0, 6).join('+');
+}
+
+/**
+ * Mide una promesa y la acumula en la categoría indicada. Errores y consultas lentas van al rastro.
+ * `etiqueta` dice qué consulta fue (tablas o nombre del procedimiento).
+ */
+async function medir(categoria, fn, etiqueta = '') {
 	const t = process.hrtime.bigint();
+	const cual = etiqueta ? ` ${etiqueta}` : '';
 	try {
 		return await fn();
 	} catch (e) {
-		anotar(`[${categoria}] error en ${Math.round(msDesde(t))}ms: ${e?.message || e}`);
+		anotar(`[${categoria}${cual}] error en ${Math.round(msDesde(t))}ms: ${e?.message || e}`);
 		throw e;
 	} finally {
 		const ms = msDesde(t);
 		if (categoria === 'mysql') sumarMysql(ms);
 		else if (categoria === 'sql') sumarSql(ms);
-		if (ms >= CONSULTA_LENTA_MS) anotar(`[${categoria}] consulta lenta ${Math.round(ms)}ms`);
+		if (ms >= CONSULTA_LENTA_MS) anotar(`[${categoria}${cual}] consulta lenta ${Math.round(ms)}ms`);
 	}
 }
 
@@ -156,6 +170,7 @@ function requestTimingMiddleware(req, res, next) {
 module.exports = {
 	requestTimingMiddleware,
 	medir,
+	tablasDe,
 	anotar,
 	resumen,
 	instalarRastroConsola,

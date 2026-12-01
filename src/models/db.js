@@ -7,7 +7,7 @@ const { getTenantPool } = require('../config/tenantDb');
 const { getTenantId } = require('../context/tenantContext');
 const { isAuthCentralEnabled } = require('../config/authCentralDb');
 const { repararStringsDeep, sanitizarTextoParaBd } = require('../utils/clarionText');
-const { medir } = require('../context/requestTiming');
+const { medir, tablasDe } = require('../context/requestTiming');
 
 async function resolvePool(forcePlatform = false) {
   if (forcePlatform) return connectDB();
@@ -130,7 +130,7 @@ async function ejecutarConsulta(consulta, parametros = [], opts = {}) {
       console.log('Consulta final:', consulta);
     }
     const sqlFinal = consulta;
-    const resultado = await medir('sql', () => request.query(sqlFinal));
+    const resultado = await medir('sql', () => request.query(sqlFinal), tablasDe(sqlFinal));
     if (process.env.NODE_ENV === 'development') {
       console.log('Resultado consulta:', resultado.recordset ? `${resultado.recordset.length} registros encontrados` : 'Sin registros');
     }
@@ -172,7 +172,7 @@ async function executeProcedure(nombreProcedimiento, parametros = {}, opts = {})
       }
     }
     
-    const resultado = await medir('sql', () => request.execute(nombreProcedimiento));
+    const resultado = await medir('sql', () => request.execute(nombreProcedimiento), String(nombreProcedimiento));
     return resultado;
   } catch (error) {
     console.error(`Error al ejecutar procedimiento ${nombreProcedimiento}:`, error);

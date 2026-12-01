@@ -70,6 +70,7 @@ function missingUrlError(id) {
 		`La empresa ${id} no tiene PacsUrl. Cargá https://pacs-<clinica>.imedic.com.ar (túnel del bridge PACS).`,
 	);
 	err.code = 'PACS_URL_MISSING';
+	err.status = 404;
 	return err;
 }
 

@@ -103,6 +103,14 @@ test('el reporte trae rol, id del pedido (el que manda el front), duración y el
 	assert.ok(e.rastro.some((l) => /error: \[beds\] no se pudo listar el sector/.test(l)), e.rastro.join('\n'));
 });
 
+test('el rastro dice qué tablas tocaba la consulta, sin valores', () => {
+	const sql = `SELECT fp.Valor FROM dbo.imFacPracticas fp
+		LEFT JOIN [dbo].[imSectores] sec ON sec.Valor = fp.ValorSector
+		WHERE fp.NumeroVisita = 493261 AND EXISTS (SELECT 1 FROM imPersonal p JOIN imFacPracticas x ON 1=1)`;
+	assert.equal(timing.tablasDe(sql), 'imFacPracticas+imSectores+imPersonal');
+	assert.equal(timing.tablasDe('EXEC sp_x'), '');
+});
+
 test('un 422 (formulario rechazado) se reporta', async () => {
 	const [e] = await pedir('PUT', '/api/evoluciones/1', { x: 1 });
 	assert.equal(e.status, 422);
