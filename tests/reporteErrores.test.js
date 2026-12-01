@@ -1,0 +1,141 @@
+/**
+ * Detector de bugs: qué errores se reportan al bugbot y qué no viaja nunca.
+ * App Express mínima; el envío HTTP se simula.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+const http = require('http');
+const express = require('express');
+
+const src = (p) => path.join(__dirname, '..', 'src', p);
+
+process.env.BUGBOT_URL = 'http://bugbot.test';
+process.env.BUGBOT_SECRET = 's3cr3t';
+
+const servicio = require(src('services/reporteErrores.service.js'));
+const { reporteErroresHttp } = require(src('middlewares/reporteErrores.middleware.js'));
+const erroresCliente = require(src('routes/erroresCliente.routes.js'));
+
+function crearApp() {
+	const app = express();
+	app.use(express.json());
+	app.use('/api', reporteErroresHttp);
+	app.use('/api', (req, res, next) => {
+		req.auth = { usuario: { username: 'jperez' } };
+		req.idEmpresa = 3;
+		req.valorPersonal = 77;
+		next();
+	});
+	const r = express.Router();
+	r.post('/:id', (req, res) => res.status(500).json({ success: false, mensaje: 'Cannot read properties of undefined' }));
+	r.put('/:id', (req, res) => res.status(422).json({ success: false, mensaje: 'Falta el motivo de egreso' }));
+	r.get('/:id', (req, res) => res.json({ success: true }));
+	r.delete('/:id', (req, res) => res.status(403).json({ success: false, mensaje: 'Permiso requerido: X' }));
+	r.patch('/:id', () => {
+		throw new Error('explotó el service');
+	});
+	app.use('/api/evoluciones', r);
+	app.use('/api/errores-cliente', erroresCliente);
+	app.use((err, req, res, next) => {
+		res.locals.errorParaReporte = err;
+		res.status(500).json({ success: false, mensaje: err.message });
+	});
+	return app;
+}
+
+let servidor;
+let base;
+
+test.before(async () => {
+	servidor = http.createServer(crearApp());
+	await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
+	base = `http://127.0.0.1:${servidor.address().port}`;
+});
+
+test.after(() => servidor.close());
+
+async function pedir(metodo, ruta, body, headers = {}) {
+	servicio._cola().length = 0;
+	const r = await fetch(base + ruta, {
+		method: metodo,
+		headers: { 'content-type': 'application/json', ...headers },
+		body: body ? JSON.stringify(body) : undefined,
+	});
+	await r.text();
+	await new Promise((ok) => setImmediate(ok));
+	return servicio._cola().slice();
+}
+
+test('un 500 se reporta con el patrón de la ruta, el mensaje, la pantalla y quién', async () => {
+	const [e, ...resto] = await pedir('POST', '/api/evoluciones/458887', { Texto: 'paciente estable' }, { 'x-imedic-pantalla': '/dashboard/visita/:id' });
+	assert.equal(resto.length, 0);
+	assert.equal(e.fuente, 'back');
+	assert.equal(e.metodo, 'POST');
+	assert.equal(e.ruta, '/api/evoluciones/:id');
+	assert.equal(e.status, 500);
+	assert.equal(e.mensaje, 'Cannot read properties of undefined');
+	assert.equal(e.pantalla, '/dashboard/visita/:id');
+	assert.equal(e.empresa, 3);
+	assert.equal(e.usuario, 'jperez');
+	assert.ok(!JSON.stringify(e).includes('paciente estable'), 'el body no viaja');
+});
+
+test('un 422 (formulario rechazado) se reporta', async () => {
+	const [e] = await pedir('PUT', '/api/evoluciones/1', { x: 1 });
+	assert.equal(e.status, 422);
+	assert.equal(e.mensaje, 'Falta el motivo de egreso');
+});
+
+test('el error que llega al manejador global trae el stack', async () => {
+	const [e] = await pedir('PATCH', '/api/evoluciones/1', {});
+	assert.equal(e.status, 500);
+	assert.match(e.stack, /explotó el service/);
+});
+
+test('2xx y 403 no se reportan', async () => {
+	assert.equal((await pedir('GET', '/api/evoluciones/1')).length, 0);
+	assert.equal((await pedir('DELETE', '/api/evoluciones/1')).length, 0);
+});
+
+test('errores del navegador: solo tipos conocidos, usuario y empresa del JWT', async () => {
+	const cola = await pedir('POST', '/api/errores-cliente', {
+		eventos: [
+			{ tipo: 'js', mensaje: 'x is not a function', stack: 'TypeError…', pantalla: '/dashboard/beds', usuario: 'impostor', empresa: 99 },
+			{ tipo: 'inventado', mensaje: 'no' },
+		],
+	});
+	assert.equal(cola.length, 1);
+	assert.equal(cola[0].fuente, 'front');
+	assert.equal(cola[0].tipo, 'js');
+	assert.equal(cola[0].usuario, 'jperez');
+	assert.equal(cola[0].empresa, 3);
+});
+
+test('errores del navegador: tope por usuario y por minuto', async () => {
+	const eventos = Array.from({ length: 20 }, (_, i) => ({ tipo: 'js', mensaje: `e${i}` }));
+	let total = 0;
+	for (let i = 0; i < 3; i++) total += (await pedir('POST', '/api/errores-cliente', { eventos })).length;
+	assert.ok(total <= 30, `pasaron ${total}`);
+});
+
+test('el servicio manda el lote con el secreto y reencola si el bugbot no responde', async () => {
+	servicio._cola().length = 0;
+	servicio.reportar({ ruta: '/api/x', status: 500, mensaje: 'a' });
+	const llamadas = [];
+	await servicio.vaciar(async (url, opts) => {
+		llamadas.push({ url, opts });
+		return { ok: true, status: 202 };
+	});
+	assert.equal(llamadas[0].url, 'http://bugbot.test/reportes');
+	assert.equal(llamadas[0].opts.headers['x-bugbot-secret'], 's3cr3t');
+	assert.equal(JSON.parse(llamadas[0].opts.body).eventos.length, 1);
+	assert.equal(servicio._cola().length, 0);
+
+	servicio.reportar({ ruta: '/api/x', status: 500, mensaje: 'b' });
+	await servicio.vaciar(async () => {
+		throw new Error('ECONNREFUSED');
+	});
+	assert.equal(servicio._cola().length, 1);
+	servicio._cola().length = 0;
+});

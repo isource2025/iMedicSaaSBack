@@ -7,6 +7,25 @@ require('dotenv').config();
 const { logPlatformDbEnvStatus, isPlatformSqlConfigured } = require('./config/database');
 const { logAuthDbEnvStatus, isAuthCentralEnabled } = require('./config/authCentralDb');
 const app = require('./app');
+const reporteErrores = require('./services/reporteErrores.service');
+
+// Se reporta y el proceso cae igual que sin handler: seguir vivo tras una excepción no capturada es inseguro.
+function caida(tipo) {
+	return (err) => {
+		console.error(`[${tipo}]`, err);
+		reporteErrores.reportar({
+			tipo: 'proceso',
+			ruta: tipo,
+			mensaje: err?.message || String(err),
+			stack: err?.stack || null,
+		});
+		const salir = () => process.exit(1);
+		setTimeout(salir, 4000).unref();
+		reporteErrores.vaciar().finally(salir);
+	};
+}
+process.on('uncaughtException', caida('uncaughtException'));
+process.on('unhandledRejection', caida('unhandledRejection'));
 
 const PORT = process.env.PORT || 5000;
 const HOST = process.env.HOST || '0.0.0.0';

@@ -63,6 +63,7 @@ function requirePermiso(codigo) {
 			const permisos = await resolverPermisosReq(req);
 
 			if (permisosService.tienePermiso(permisos, codigo)) {
+				req.permisoRequerido = codigo;
 				return next();
 			}
 			return res
@@ -87,8 +88,9 @@ function requireAnyPermiso(...codigos) {
 				return res.status(401).json({ success: false, mensaje: 'No autorizado' });
 			}
 			const permisos = await resolverPermisosReq(req);
-			const ok = lista.some((c) => permisosService.tienePermiso(permisos, c));
+			const ok = lista.find((c) => permisosService.tienePermiso(permisos, c));
 			if (ok) {
+				req.permisoRequerido = ok;
 				return next();
 			}
 			return res.status(403).json({

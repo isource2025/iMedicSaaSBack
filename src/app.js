@@ -94,6 +94,7 @@ const whatsappWebhookRoutes = require('./routes/whatsappWebhook.routes');
 const healthRoutes = require('./routes/health.routes');
 const almacenRoutes = require('./routes/almacen.routes');
 const analyticsRoutes = require('./routes/analytics.routes');
+const erroresClienteRoutes = require('./routes/erroresCliente.routes');
 const asistente = require('./asistente');
 const { whatsappRawBody } = require('./middlewares/whatsappRawBody.middleware');
 
@@ -183,13 +184,17 @@ app.use('/media/patients', requireMediaAccess, express.static(patientPhotosDir, 
 
 // Configurar rutas
 const { apiAuthUnlessPublic } = require('./middlewares/apiAuth.middleware');
+const { auditoriaEscrituras } = require('./middlewares/auditoriaEscrituras.middleware');
+const { reporteErroresHttp } = require('./middlewares/reporteErrores.middleware');
 
+app.use('/api', reporteErroresHttp);
 app.use('/api/auth', authRoutes);
 app.use('/api/health', healthRoutes);
 // Pantalla pública del turnero (sin JWT) — antes de apiAuthUnlessPublic
 app.use('/api/turnero/display', turneroDisplayRoutes);
 // JWT + idEmpresa en contexto (sin esto, /api/beds e indicadores usan DB_* de plataforma y fallan en Railway)
 app.use('/api', apiAuthUnlessPublic);
+app.use('/api', auditoriaEscrituras);
 
 app.use('/api/beds', bedsRoutes);
 app.use('/api/patients', patientsRoutes);
@@ -274,6 +279,7 @@ app.use('/api/admin/bot', botAdminRoutes);
 app.use('/api/turnero', turneroRoutes);
 app.use('/api/almacen', almacenRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/errores-cliente', erroresClienteRoutes);
 app.use('/api/asistente', asistente.routes);
 asistente.bindApp(app);
 
@@ -285,6 +291,7 @@ app.get('/', (req, res) => {
 // Middleware para manejo de errores global
 app.use((err, req, res, next) => {
 	console.error('Error en la aplicación:', err.message);
+	res.locals.errorParaReporte = err;
 	if (process.env.NODE_ENV === 'development') {
 		console.error('Stack:', err.stack);
 	}
