@@ -26,7 +26,7 @@ function crearApp() {
 	app.use(express.json());
 	app.use('/api', reporteErroresHttp);
 	app.use('/api', (req, res, next) => {
-		req.auth = { usuario: { username: 'jperez' } };
+		req.auth = { usuario: { username: '30111222', nombre: 'Juan', apellido: 'Pérez' } };
 		req.idEmpresa = 3;
 		req.valorPersonal = 77;
 		req.rolNombre = 'MEDICO';
@@ -89,7 +89,7 @@ test('un 500 se reporta con el patrón de la ruta, el mensaje, la pantalla y qui
 	assert.equal(e.mensaje, 'Cannot read properties of undefined');
 	assert.equal(e.pantalla, '/dashboard/visita/:id');
 	assert.equal(e.empresa, 3);
-	assert.equal(e.usuario, 'jperez');
+	assert.equal(e.usuario, 'Pérez, Juan');
 	assert.ok(!JSON.stringify(e).includes('paciente estable'), 'el body no viaja');
 });
 
@@ -130,7 +130,7 @@ test('errores del navegador: solo tipos conocidos, usuario y empresa del JWT', a
 	assert.equal(cola.length, 1);
 	assert.equal(cola[0].fuente, 'front');
 	assert.equal(cola[0].tipo, 'js');
-	assert.equal(cola[0].usuario, 'jperez');
+	assert.equal(cola[0].usuario, 'Pérez, Juan');
 	assert.equal(cola[0].empresa, 3);
 });
 
@@ -160,4 +160,32 @@ test('el servicio manda el lote con el secreto y reencola si el bugbot no respon
 	});
 	assert.equal(servicio._cola().length, 1);
 	servicio._cola().length = 0;
+});
+
+test('el lote lleva el nombre de la empresa y lo busca una sola vez', async () => {
+	const ruta = require.resolve(src('services/authCentral.service.js'));
+	const previo = require.cache[ruta];
+	let consultas = 0;
+	require.cache[ruta] = { id: ruta, filename: ruta, loaded: true, exports: { obtenerEmpresaPorId: async () => (consultas++, { DESCRIPCION: ' Sanatorio Vidal ' }) } };
+	try {
+		servicio._cola().length = 0;
+		servicio.reportar({ ruta: '/api/x', status: 500, mensaje: 'a', empresa: 41 });
+		servicio.reportar({ ruta: '/api/y', status: 500, mensaje: 'b', empresa: 41 });
+		let cuerpo;
+		await servicio.vaciar(async (url, opts) => {
+			cuerpo = JSON.parse(opts.body);
+			return { ok: true, status: 202 };
+		});
+		assert.deepEqual(cuerpo.eventos.map((e) => e.empresaNombre), ['Sanatorio Vidal', 'Sanatorio Vidal']);
+		assert.equal(consultas, 1);
+	} finally {
+		if (previo) require.cache[ruta] = previo;
+		else delete require.cache[ruta];
+	}
+});
+
+test('usuario: nombre y apellido; sin nombre, el usuario de red; el bot es bot', () => {
+	assert.equal(servicio.usuarioDe({ auth: { usuario: { username: 'ana', nombre: 'Ana', apellido: 'Gómez' } } }), 'Gómez, Ana');
+	assert.equal(servicio.usuarioDe({ auth: { usuario: { username: 'superadmin' } } }), 'superadmin');
+	assert.equal(servicio.usuarioDe({ botContext: {} }), 'bot');
 });

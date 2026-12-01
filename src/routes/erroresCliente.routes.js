@@ -50,7 +50,7 @@ router.post('/', (req, res) => {
 			requestId: texto(e.requestId, 40),
 			rastro: Array.isArray(e.rastro) ? e.rastro.slice(-MAX_RASTRO).map((l) => texto(l, 200)).filter(Boolean) : [],
 			empresa: req.idEmpresa || null,
-			usuario: req.auth?.usuario?.username || null,
+			usuario: reporteErrores.usuarioDe(req),
 			rol: req.rolNombre || null,
 		});
 	}

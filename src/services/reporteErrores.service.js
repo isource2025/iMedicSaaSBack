@@ -20,10 +20,37 @@ function version() {
 	return sha ? `back ${sha.slice(0, 7)}` : null;
 }
 
+/** "Apellido, Nombre": el usuario de red suele ser el DNI y el bugbot lo tapa. */
+function usuarioDe(req) {
+	if (req.botContext) return 'bot';
+	const u = req.auth?.usuario;
+	const nombre = [u?.apellido, u?.nombre].map((s) => String(s || '').trim()).filter(Boolean).join(', ');
+	if (nombre) return nombre;
+	if (u?.username) return String(u.username);
+	return req.valorPersonal ? `personal ${req.valorPersonal}` : null;
+}
+
+const nombresEmpresa = new Map();
+
+async function nombreEmpresa(id) {
+	if (!id) return null;
+	if (nombresEmpresa.has(id)) return nombresEmpresa.get(id);
+	let nombre = null;
+	try {
+		const row = await require('./authCentral.service').obtenerEmpresaPorId(id);
+		nombre = row?.DESCRIPCION ? String(row.DESCRIPCION).trim() : null;
+	} catch {
+		return null;
+	}
+	nombresEmpresa.set(id, nombre);
+	return nombre;
+}
+
 async function enviarLote(fetchImpl = fetch) {
 	if (!cola.length || !configurado()) return;
 	const lote = cola.splice(0, MAX_LOTE);
 	try {
+		for (const e of lote) if (e.empresa && !e.empresaNombre) e.empresaNombre = await nombreEmpresa(e.empresa);
 		const r = await fetchImpl(`${process.env.BUGBOT_URL.replace(/\/$/, '')}/reportes`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json', 'x-bugbot-secret': process.env.BUGBOT_SECRET.trim() },
@@ -72,4 +99,4 @@ function _cola() {
 	return cola;
 }
 
-module.exports = { reportar, vaciar, configurado, _cola };
+module.exports = { reportar, vaciar, configurado, usuarioDe, _cola };
