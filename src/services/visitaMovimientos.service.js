@@ -13,6 +13,22 @@ const {
 } = require('../utils/dateUtils');
 const { normalizarFilas } = require('../utils/codigoSector');
 const { sqlClaseConCama } = require('../utils/clasePacienteUbicacion');
+const { tenantCacheKey } = require('../context/tenantCache');
+const { TtlCache } = require('../utils/ttlCache');
+
+/** Badge de campanita: el front refresca cada ~15s; evita repetir el COUNT en SQL. */
+const CONTEO_SIN_CAMA_CACHE_MS = 20_000;
+const conteoSinCamaCache = new TtlCache({
+  ttlMs: CONTEO_SIN_CAMA_CACHE_MS,
+  max: 200,
+  nombre: 'conteoSinCama',
+});
+
+function invalidarConteoInternadosSinCama() {
+  const key = tenantCacheKey();
+  if (key === 'platform') conteoSinCamaCache.clear();
+  else conteoSinCamaCache.delete(`${key}|total`);
+}
 
 function clarionInt(v) {
   const n = Number(v);
@@ -1815,6 +1831,7 @@ async function moverPacienteACamaVacia(numeroVisita, datos) {
     await executeQuery(query, params);
 
     const nuevoMovimiento = await obtenerUltimoMovimientoVisita(num);
+    invalidarConteoInternadosSinCama();
 
     return {
       success: true,
@@ -2083,7 +2100,8 @@ async function intercambiarCamasPacientes(numeroVisita1, numeroVisita2, datos) {
     // Obtener los nuevos movimientos para confirmar
     const nuevoMovimiento1 = await obtenerUltimoMovimientoVisita(num1);
     const nuevoMovimiento2 = await obtenerUltimoMovimientoVisita(num2);
-    
+    invalidarConteoInternadosSinCama();
+
     return {
       success: true,
       message: 'Intercambio de camas realizado exitosamente',
@@ -2388,27 +2406,38 @@ async function obtenerPacientesInternadosSinCama(termino = '') {
 
 /**
  * Cantidad de visitas vigentes con clase que requiere cama (I / H) sin cama.
+ * Usa CTE de visitas ocupadas (una pasada sobre imHabitacionCamas) en lugar de
+ * NOT EXISTS correlacionado por fila de imVisita — suele ser más barato en tenants grandes.
  */
 async function contarPacientesInternadosSinCama() {
+  const cacheKey = `${tenantCacheKey()}|total`;
+  if (conteoSinCamaCache.ttlMs > 0) {
+    const hit = conteoSinCamaCache.get(cacheKey);
+    if (hit !== undefined) return hit;
+  }
+
   const sql = `
+    WITH visitas_con_cama AS (
+      SELECT DISTINCT hc.NumeroVisita
+      FROM dbo.imHabitacionCamas hc
+      WHERE ISNULL(hc.NumeroVisita, 0) <> 0
+    )
     SELECT COUNT(1) AS total
     FROM dbo.imVisita v
     WHERE ${sqlClaseConCama('v.ClasePaciente')}
-      AND (
-        v.FECHAEGRESO IS NULL
-        OR TRY_CAST(v.FECHAEGRESO AS int) IS NULL
-        OR TRY_CAST(v.FECHAEGRESO AS int) = 0
-      )
+      AND ISNULL(TRY_CAST(v.FECHAEGRESO AS int), 0) = 0
       AND NOT EXISTS (
         SELECT 1
-        FROM dbo.imHabitacionCamas hc
-        WHERE hc.NumeroVisita = v.NumeroVisita
-          AND ISNULL(hc.NumeroVisita, 0) <> 0
+        FROM visitas_con_cama vc
+        WHERE vc.NumeroVisita = v.NumeroVisita
       )
   `;
-  const rows = await executeQuery(sql, []);
-  const total = Number(rows?.[0]?.total ?? 0);
-  return Number.isFinite(total) ? total : 0;
+  const total = await conteoSinCamaCache.getOrLoad(cacheKey, async () => {
+    const rows = await executeQuery(sql, []);
+    const n = Number(rows?.[0]?.total ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  });
+  return total;
 }
 
 /**
@@ -2668,6 +2697,7 @@ async function asignarPacienteACama(numeroVisita, datos) {
   try {
     await executeQuery(query, params);
     const movimiento = await obtenerUltimoMovimientoVisita(num);
+    invalidarConteoInternadosSinCama();
     return {
       success: true,
       message: 'Cama asignada correctamente',
@@ -2695,5 +2725,6 @@ module.exports = {
   obtenerMovimientosRecientes,
   obtenerPacientesInternadosSinCama,
   contarPacientesInternadosSinCama,
+  invalidarConteoInternadosSinCama,
   asignarPacienteACama,
 };
