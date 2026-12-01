@@ -6,6 +6,7 @@
  * body. El bugbot vuelve a limpiar números largos, mails y tokens.
  */
 const reporteErrores = require('../services/reporteErrores.service');
+const timing = require('../context/requestTiming');
 
 const STATUS_REPORTADOS = (s) => s >= 500 || s === 400 || s === 422;
 const EXCLUIDAS = [/^\/api\/errores-cliente(\/|$)/, /^\/api\/health(\/|$)/];
@@ -26,9 +27,18 @@ function mensajeDe(cuerpo) {
 	return typeof m === 'string' ? m : m ? JSON.stringify(m) : '';
 }
 
+/** Usuario de red; si el JWT no lo trae, el Valor de imPersonal. */
+function usuarioDe(req) {
+	if (req.botContext) return 'bot';
+	const u = req.auth?.usuario;
+	if (u?.username) return u.username;
+	return req.valorPersonal ? `personal ${req.valorPersonal}` : null;
+}
+
 function reporteErroresHttp(req, res, next) {
 	if (EXCLUIDAS.some((re) => re.test(pathSinQuery(req)))) return next();
 
+	const contexto = timing.store();
 	let cuerpo = null;
 	const jsonOriginal = res.json;
 	res.json = function (c) {
@@ -39,6 +49,7 @@ function reporteErroresHttp(req, res, next) {
 	res.on('finish', () => {
 		if (!STATUS_REPORTADOS(res.statusCode)) return;
 		const err = res.locals.errorParaReporte;
+		const r = timing.resumen(contexto) || {};
 		reporteErrores.reportar({
 			metodo: req.method,
 			ruta: patronRuta(req),
@@ -47,7 +58,12 @@ function reporteErroresHttp(req, res, next) {
 			stack: err?.stack || null,
 			pantalla: req.headers['x-imedic-pantalla'] || null,
 			empresa: req.idEmpresa || null,
-			usuario: req.auth?.usuario?.username || (req.botContext ? 'bot' : null),
+			usuario: usuarioDe(req),
+			rol: req.rolNombre || null,
+			requestId: r.requestId || req.requestId || null,
+			duracionMs: r.duracionMs ?? null,
+			consultas: r.consultas || null,
+			rastro: r.rastro || [],
 		});
 	});
 

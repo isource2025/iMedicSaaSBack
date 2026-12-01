@@ -16,16 +16,28 @@ process.env.BUGBOT_SECRET = 's3cr3t';
 const servicio = require(src('services/reporteErrores.service.js'));
 const { reporteErroresHttp } = require(src('middlewares/reporteErrores.middleware.js'));
 const erroresCliente = require(src('routes/erroresCliente.routes.js'));
+const timing = require(src('context/requestTiming.js'));
+
+timing.instalarRastroConsola();
 
 function crearApp() {
 	const app = express();
+	app.use(timing.requestTimingMiddleware);
 	app.use(express.json());
 	app.use('/api', reporteErroresHttp);
 	app.use('/api', (req, res, next) => {
 		req.auth = { usuario: { username: 'jperez' } };
 		req.idEmpresa = 3;
 		req.valorPersonal = 77;
+		req.rolNombre = 'MEDICO';
 		next();
+	});
+	app.get('/api/con-rastro', async (req, res) => {
+		await timing.medir('sql', async () => {
+			throw new Error('Timeout: Request failed to complete in 15000ms');
+		}).catch(() => {});
+		console.error('[beds] no se pudo listar el sector');
+		res.status(500).json({ success: false, mensaje: 'Error al listar camas' });
 	});
 	const r = express.Router();
 	r.post('/:id', (req, res) => res.status(500).json({ success: false, mensaje: 'Cannot read properties of undefined' }));
@@ -79,6 +91,16 @@ test('un 500 se reporta con el patrón de la ruta, el mensaje, la pantalla y qui
 	assert.equal(e.empresa, 3);
 	assert.equal(e.usuario, 'jperez');
 	assert.ok(!JSON.stringify(e).includes('paciente estable'), 'el body no viaja');
+});
+
+test('el reporte trae rol, id del pedido (el que manda el front), duración y el rastro de SQL y console.error', async () => {
+	const [e] = await pedir('GET', '/api/con-rastro', null, { 'x-request-id': 'front-abc123' });
+	assert.equal(e.rol, 'MEDICO');
+	assert.equal(e.requestId, 'front-abc123');
+	assert.equal(e.consultas.sqlserver, 1);
+	assert.ok(e.duracionMs >= 0);
+	assert.ok(e.rastro.some((l) => /\[sql\] error .*Timeout/.test(l)), e.rastro.join('\n'));
+	assert.ok(e.rastro.some((l) => /error: \[beds\] no se pudo listar el sector/.test(l)), e.rastro.join('\n'));
 });
 
 test('un 422 (formulario rechazado) se reporta', async () => {

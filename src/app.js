@@ -108,7 +108,8 @@ dotenv.config();
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const compression = require('compression');
-const { requestTimingMiddleware } = require('./context/requestTiming');
+const { requestTimingMiddleware, instalarRastroConsola } = require('./context/requestTiming');
+instalarRastroConsola();
 const dashboardRoutes = require('./routes/dashboard.routes');
 
 // Inicializar la aplicación Express

@@ -11,6 +11,7 @@ const TIPOS = new Set(['js', 'pantalla', 'red']);
 const MAX_POR_LOTE = 20;
 const MAX_POR_MINUTO = 30;
 const VENTANA_MS = 60 * 1000;
+const MAX_RASTRO = 25;
 const porUsuario = new Map();
 
 function texto(v, max) {
@@ -46,8 +47,11 @@ router.post('/', (req, res) => {
 			stack: texto(e.stack, 3000),
 			pantalla: texto(e.pantalla, 200),
 			version: texto(e.version, 40),
+			requestId: texto(e.requestId, 40),
+			rastro: Array.isArray(e.rastro) ? e.rastro.slice(-MAX_RASTRO).map((l) => texto(l, 200)).filter(Boolean) : [],
 			empresa: req.idEmpresa || null,
 			usuario: req.auth?.usuario?.username || null,
+			rol: req.rolNombre || null,
 		});
 	}
 	res.status(202).json({ success: true });
