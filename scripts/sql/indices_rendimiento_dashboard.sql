@@ -14,6 +14,7 @@
     IX_imVisitaMovimiento_NumeroVisita    → joins con imVisita / detalle de una visita.
     IX_imVisita_FechaAdmisionS_Clase      → fn_GetIndicadores / ingresos por fecha y clase.
     IX_imHabitacionCamas_Sector           → listado de camas por sector y conteo por sector.
+    IX_imHabitacionCamas_NumeroVisita     → anti-join en internados sin cama (conteo campanita).
 */
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_imVisitaMovimiento_FechaAdmision'
@@ -58,5 +59,14 @@ BEGIN
   CREATE NONCLUSTERED INDEX IX_imHabitacionCamas_Sector
     ON dbo.imHabitacionCamas (ValorSector)
     INCLUDE (ValorHabitacionCama, NumeroVisita);
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_imHabitacionCamas_NumeroVisita'
+                 AND object_id = OBJECT_ID('dbo.imHabitacionCamas'))
+BEGIN
+  CREATE NONCLUSTERED INDEX IX_imHabitacionCamas_NumeroVisita
+    ON dbo.imHabitacionCamas (NumeroVisita)
+    WHERE NumeroVisita IS NOT NULL AND NumeroVisita <> 0;
 END
 GO

@@ -12,7 +12,11 @@ const {
   fechaClarionHoyArgentina,
 } = require('../utils/dateUtils');
 const { normalizarFilas } = require('../utils/codigoSector');
-const { sqlClaseConCama } = require('../utils/clasePacienteUbicacion');
+const {
+	sqlClaseConCama,
+	sqlClaseConCamaIn,
+	valoresClaseConCama,
+} = require('../utils/clasePacienteUbicacion');
 
 function clarionInt(v) {
   const n = Number(v);
@@ -2390,10 +2394,12 @@ async function obtenerPacientesInternadosSinCama(termino = '') {
  * Cantidad de visitas vigentes con clase que requiere cama (I / H) sin cama.
  */
 async function contarPacientesInternadosSinCama() {
+  const clases = await valoresClaseConCama(executeQuery);
+  const filtroClase = sqlClaseConCamaIn('v.ClasePaciente', clases);
   const sql = `
     SELECT COUNT(1) AS total
-    FROM dbo.imVisita v
-    WHERE ${sqlClaseConCama('v.ClasePaciente')}
+    FROM dbo.imVisita v WITH (NOLOCK)
+    WHERE ${filtroClase}
       AND (
         v.FECHAEGRESO IS NULL
         OR TRY_CAST(v.FECHAEGRESO AS int) IS NULL
@@ -2401,7 +2407,7 @@ async function contarPacientesInternadosSinCama() {
       )
       AND NOT EXISTS (
         SELECT 1
-        FROM dbo.imHabitacionCamas hc
+        FROM dbo.imHabitacionCamas hc WITH (NOLOCK)
         WHERE hc.NumeroVisita = v.NumeroVisita
           AND ISNULL(hc.NumeroVisita, 0) <> 0
       )
