@@ -1016,7 +1016,7 @@ const nuevaIndicacion = async (data) => {
                 { value: nextValor },
                 { value: data.NumeroVisita },
                 { value: convertirFechaAClarion(fechaCargaYmd) },
-                { value: convertirHoraAClarion(horaActual) },
+                { value: convertirHoraAClarion(horaIndicada) },
                 { value: limitLength(data.Observaciones || '', 255) },
                 { value: data.ProfesionalAsiste },
                 { value: data.OperadorCarga },
