@@ -183,7 +183,7 @@ Determinístico: el modelo solo explica lo que devuelve.
 
 ### Manual (`manual.js` + `manual/*.js`)
 
-Contenido en `src/asistente/manual/`, un archivo por área (`internacion`, `historiaClinica`, `admision`, `turnos`, `almacenFacturacion`, `configuracion`): 64 artículos relevados del código del front, con las etiquetas tal cual aparecen. Esquema:
+Contenido en `src/asistente/manual/`, un archivo por área (`internacion`, `historiaClinica`, `admision`, `turnos`, `almacenFacturacion`, `configuracion`): 68 artículos relevados del código del front, con las etiquetas tal cual aparecen. Esquema:
 
 ```js
 { id, titulo, path, seccion?, modulo, comoLlegar, permisos: ['MOD.SUB.ACCION'], tags, texto, pasos?: [], problemas?: [{ sintoma, causa }] }
