@@ -141,33 +141,6 @@ const obtenerMedicacionPorVisitaYFecha = async (numeroVisita, fecha, days) => {
         fechaType: typeof fecha
     });
 
-    // PRIMERO: Ver qué fechas existen para esta visita
-    const consultaDebug = `
-        SELECT TOP 10
-            mc.IDCtrlMedica,
-            mc.FechaCarga,
-            mc.HoraCarga,
-            mc.FechaControl,
-            mc.HoraControl,
-            CONVERT(varchar(10), DATEADD(day, NULLIF(mc.FechaCarga,0) - 4, '1801-01-01'), 23) AS FechaCargaConvertida,
-            CASE 
-                WHEN mc.HoraCarga IS NULL OR mc.HoraCarga = 0 THEN NULL
-                ELSE STUFF(STUFF(RIGHT('000000' + CAST(mc.HoraCarga AS VARCHAR(6)), 6), 5, 0, ':'), 3, 0, ':')
-            END AS HoraCargaConvertida,
-            CONVERT(varchar(10), DATEADD(day, NULLIF(mc.FechaControl,0) - 4, '1801-01-01'), 23) AS FechaControlConvertida,
-            CONVERT(varchar(8), DATEADD(ms, (NULLIF(mc.HoraControl,0) - 1) * 10, 0), 108) AS HoraControlConvertida
-        FROM dbo.imInterCtrlMedicamento AS mc
-        WHERE mc.NumeroVisita = @param0
-        ORDER BY mc.IDCtrlMedica DESC
-    `;
-    
-    try {
-        const registrosDebug = await executeQuery(consultaDebug, [{ value: numeroVisita }]);
-        console.log('🔍 [DEBUG] Primeros 10 registros de esta visita:', registrosDebug);
-    } catch (error) {
-        console.error('❌ [DEBUG] Error al obtener registros de debug:', error);
-    }
-
     // Misma ventana/orden que controles frecuentes: FechaControl + HoraControl (lo que muestra la UI)
     const periodo = filtroPeriodoClarion('mc.FechaControl', fecha, days, 1);
 
