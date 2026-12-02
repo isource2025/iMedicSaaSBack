@@ -47,7 +47,9 @@ async function resolverFichaParaFacProfesional({ ficha, matricula } = {}) {
 }
 
 /**
- * JOIN / APPLY seguro: fprof.Matricula es ficha; prioriza Valor, admite matrícula legacy.
+ * JOIN / APPLY: fprof.Matricula es ficha (contrato). Prioriza p.Valor = ficha.
+ * El fallback por p.Matricula solo aplica a filas legacy (licencia grabada por error);
+ * si el mismo número es ficha de A y matrícula de B, gana A (ORDER BY).
  */
 function sqlJoinPersonalDesdeFacProf(aliasPersonal = 'prof', aliasFac = 'fprof') {
 	return `
