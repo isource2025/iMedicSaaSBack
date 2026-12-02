@@ -13,6 +13,7 @@ function isPublicApiPath(req) {
 		path.startsWith('/webhook/whatsapp') ||
 		path.startsWith('/integrations/bot') ||
 		path.startsWith('/turnero/display') ||
+		path.startsWith('/public/bot') ||
 		(req.method === 'POST' && path === '/analytics/events')
 	);
 }

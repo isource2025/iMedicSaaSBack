@@ -24,6 +24,7 @@ async function enviarTextoBot({
 	metaMessageIdEntrante = null,
 	seguimiento = false,
 	omitirMarcarRespondido = false,
+	omitirWhatsapp = false,
 }) {
 	if (!seguimiento) {
 		if (
@@ -38,6 +39,18 @@ async function enviarTextoBot({
 		) {
 			return { respondido: false, motivo: 'ya-respondido' };
 		}
+	}
+
+	if (omitirWhatsapp) {
+		await botConversacion.registrarMensajeSaliente({
+			idConversacion,
+			contenido: texto,
+			origen: 'BOT',
+		});
+		if (!omitirMarcarRespondido && idMensajePaciente) {
+			await botConversacion.marcarEntranteRespondido(idConversacion, idMensajePaciente);
+		}
+		return { respondido: true, texto, motivo: 'canal-web' };
 	}
 
 	const waCfg = await whatsappEmpresa.getConfigForEmpresa(idEmpresa);
@@ -98,6 +111,7 @@ async function procesarMensajeEntrante({
 	textoEntrada = null,
 	idMensajePaciente = null,
 	metaMessageIdEntrante = null,
+	omitirWhatsapp = false,
 	_merged = false,
 	_mergeCount = 1,
 	_textos = null,
@@ -146,6 +160,7 @@ async function procesarMensajeEntrante({
 		telefonoWhatsApp,
 		idMensajePaciente: msgId,
 		metaMessageIdEntrante,
+		omitirWhatsapp: Boolean(omitirWhatsapp),
 	};
 
 	let agente;

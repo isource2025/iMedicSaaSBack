@@ -193,6 +193,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/health', healthRoutes);
 // Pantalla pública del turnero (sin JWT) — antes de apiAuthUnlessPublic
 app.use('/api/turnero/display', turneroDisplayRoutes);
+// Chat web público del bot (link compartible, sin JWT / sin IDs Meta)
+app.use('/api/public/bot', require('./routes/botWebchatPublic.routes'));
 // JWT + idEmpresa en contexto (sin esto, /api/beds e indicadores usan DB_* de plataforma y fallan en Railway)
 app.use('/api', apiAuthUnlessPublic);
 app.use('/api', auditoriaEscrituras);

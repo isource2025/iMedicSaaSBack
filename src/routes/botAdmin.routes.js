@@ -5,6 +5,7 @@ const { requirePermiso } = require('../middlewares/requirePermiso.middleware');
 const { requireTenant } = require('../middlewares/requireTenant.middleware');
 const ctrl = require('../controllers/botAdmin.controller');
 const convCtrl = require('../controllers/botConversacionAdmin.controller');
+const webchatCtrl = require('../controllers/botWebchat.controller');
 
 router.use(requireAuth, requireTenant);
 
@@ -12,6 +13,9 @@ router.get('/config', requirePermiso('TURNOS.ADMIN.VER'), ctrl.obtenerConfigAdmi
 router.patch('/config', requirePermiso('TURNOS.ADMIN.EDITAR'), ctrl.guardarConfigAdmin);
 router.get('/whatsapp', requirePermiso('TURNOS.ADMIN.VER'), ctrl.obtenerWhatsappConfig);
 router.patch('/whatsapp', requirePermiso('TURNOS.ADMIN.GESTIONAR'), ctrl.guardarWhatsappConfig);
+router.get('/webchat', requirePermiso('TURNOS.ADMIN.VER'), webchatCtrl.estadoAdmin);
+router.post('/webchat/regenerar', requirePermiso('TURNOS.ADMIN.GESTIONAR'), webchatCtrl.regenerarAdmin);
+router.patch('/webchat', requirePermiso('TURNOS.ADMIN.GESTIONAR'), webchatCtrl.setActivoAdmin);
 router.get('/logs', requirePermiso('TURNOS.ADMIN.VER'), ctrl.listarLogs);
 
 router.get('/conversaciones/estado-almacen', requirePermiso('TURNOS.AGENDA.VER'), convCtrl.estadoAlmacenamiento);

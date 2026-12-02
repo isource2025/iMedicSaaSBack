@@ -82,6 +82,7 @@ app.listen(PORT, HOST, () => {
       ? `https://${domain}`
       : process.env.PUBLIC_API_BASE_URL?.replace(/\/$/, '') || `http://localhost:${PORT}`;
     console.log(`✓ WhatsApp webhook GET/POST → ${base}/api/webhook/whatsapp`);
+    console.log(`✓ Bot chat web público → ${base}/api/public/bot/:token`);
     console.log(`  Verify token configurado (WHATSAPP_VERIFY_TOKEN)`);
     if (process.env.META_APP_SECRET?.trim()) {
       console.log('  Firma webhook activa (META_APP_SECRET)');
