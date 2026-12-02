@@ -31,7 +31,8 @@ const localidadController = {
       const { page = 1, limit = 50, search = '', withCount } = req.query;
       
       const parsedPage = Math.max(1, parseInt(page, 10) || 1);
-      const parsedLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+      // Mismo tope que el servicio: catálogo Clarion (imLocalidades) completo.
+      const parsedLimit = Math.min(10000, Math.max(1, parseInt(limit, 10) || 50));
       const searchTerm = search ? String(search).trim() : '';
 
       const localidades = await localidadService.getLocalidades(parsedPage, parsedLimit, searchTerm);

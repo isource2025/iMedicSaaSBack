@@ -7,21 +7,24 @@ const localidadService = {
   /**
    * Obtiene registros de la tabla imLocalidades con paginación y búsqueda
    * @param {number} page - Número de página (por defecto 1)
-   * @param {number} limit - Límite de registros por página (por defecto 50, máximo 200)
+   * @param {number} limit - Límite de registros por página (por defecto 50, máximo 10000; catálogo Clarion completo)
    * @param {string} search - Término de búsqueda opcional
    * @returns {Promise<Array>} Promesa con los resultados de la consulta
    */
   getLocalidades: async (page = 1, limit = 50, search = '') => {
     try {
       const parsedPage = Math.max(1, parseInt(page, 10) || 1);
-      const parsedLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+      // Tope alto: Clarion lista todo imLocalidades; 200 cortaba provincias chicas / partidos.
+      const parsedLimit = Math.min(10000, Math.max(1, parseInt(limit, 10) || 50));
       const offset = (parsedPage - 1) * parsedLimit;
       
       let whereClause = '';
       const params = [];
       
       if (search && search.trim()) {
-        whereClause = 'WHERE Localidad LIKE @p0 OR NombreLocalidad LIKE @p0';
+        whereClause = `WHERE Localidad LIKE @p0
+          OR NombreLocalidad LIKE @p0
+          OR CAST(CodigoPostal AS VARCHAR(20)) LIKE @p0`;
         params.push({ value: `%${search.trim()}%` });
       }
       
@@ -39,6 +42,7 @@ const localidadService = {
           imLocalidades 
         ${whereClause}
         ORDER BY 
+          ISNULL(NULLIF(LTRIM(RTRIM(NombreLocalidad)), ''), Localidad),
           Localidad
         OFFSET ${offsetParam} ROWS FETCH NEXT ${limitParam} ROWS ONLY
       `;
