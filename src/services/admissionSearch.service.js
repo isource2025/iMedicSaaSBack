@@ -726,18 +726,15 @@ function _sqlDescripcionPracticaXConvenio() {
     )`;
 }
 
-/** Una descripción por código (evita duplicados del nomenclador). */
-function _sqlDescripcionPractica(nomenclador) {
+/**
+ * Descripción de catálogo de `fp.Practica` (sin el texto propio de la fila).
+ * Escanea catálogos enteros: correrla una vez por código distinto, nunca por fila facturada.
+ */
+function _sqlDescripcionCatalogo(nomenclador) {
 	const xConv = _sqlDescripcionPracticaXConvenio();
 	// Preferir imPracticasXConvenios: muchas prestaciones (p.ej. 200150) sólo tienen
 	// nombre útil ahí; el nomenclador unificado a veces viene vacío o es el código.
-	if (!nomenclador) {
-		return `COALESCE(
-      ${xConv},
-      NULLIF(LTRIM(RTRIM(CONVERT(VARCHAR(250), fp.DescPractica))), ''),
-      CONVERT(VARCHAR(50), fp.Practica)
-    )`;
-	}
+	if (!nomenclador) return xConv;
 	const { codeCol, descCol } = nomenclador;
 	return `COALESCE(
     ${xConv},
@@ -752,10 +749,35 @@ function _sqlDescripcionPractica(nomenclador) {
       ORDER BY
         CASE WHEN UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(250), n.[${descCol}])))) LIKE '%PRE ANEST%' THEN 1 ELSE 0 END,
         LEN(LTRIM(RTRIM(CONVERT(VARCHAR(250), n.[${descCol}])))) DESC
-    ), ''),
-    NULLIF(LTRIM(RTRIM(CONVERT(VARCHAR(250), fp.DescPractica))), ''),
-    CONVERT(VARCHAR(50), fp.Practica)
+    ), '')
   )`;
+}
+
+/** Código → descripción de catálogo, una consulta por visita y una resolución por código. */
+async function _descripcionesPracticasPorVisita(numeroVisita, nomenclador) {
+	const rows = await executeQuery(
+		`
+      SELECT fp.Practica, ${_sqlDescripcionCatalogo(nomenclador)} AS Descripcion
+      FROM (
+        SELECT DISTINCT g.Practica, g.NumeroVisita
+        FROM dbo.imFacPracticas g
+        WHERE g.NumeroVisita = @p0
+      ) fp
+    `,
+		[{ value: numeroVisita, type: 'Int' }],
+	);
+	const map = new Map();
+	for (const r of rows || []) {
+		const desc = String(r.Descripcion || '').trim();
+		if (desc) map.set(String(r.Practica ?? '').trim(), desc);
+	}
+	return map;
+}
+
+/** Misma prioridad que antes en SQL: catálogo, texto de la fila, código. */
+function _descripcionPractica(descPorCodigo, row) {
+	const codigo = String(row.Practica ?? '').trim();
+	return descPorCodigo.get(codigo) || String(row.DescPractica || '').trim() || codigo;
 }
 
 async function _profesionalesPorPracticas(valoresPractica) {
@@ -885,7 +907,7 @@ async function _medicoDelTurnoPorVisita(numeroVisita) {
  */
 async function obtenerPracticasResumenPorVisita(numeroVisita) {
 	// Búsqueda directa por IDPractica (igual que protocolos.service): usa índice. El resolver
-	// completo (_sqlDescripcionPractica) convierte/recorta ambos lados y escanea catálogos enteros.
+	// completo (_sqlDescripcionCatalogo) convierte/recorta ambos lados y escanea catálogos enteros.
 	const rows = await executeQuery(
 		`
       SELECT
@@ -930,7 +952,6 @@ async function obtenerPracticasResumenPorVisita(numeroVisita) {
 
 async function obtenerPracticasPorVisita(numeroVisita) {
 	const nomenclador = await getPracticasNomencladorResolver();
-	const descSql = _sqlDescripcionPractica(nomenclador);
 	const medicoTurno = await _medicoDelTurnoPorVisita(numeroVisita);
 	const solicitantes = await _solicitantesPedidosPorVisita(numeroVisita);
 
@@ -942,13 +963,13 @@ async function obtenerPracticasPorVisita(numeroVisita) {
 
 	const idProtSelect = hasIdProtCol ? 'fp.IdProtocolo,' : 'CAST(NULL AS INT) AS IdProtocolo,';
 
-	const rows = await executeQuery(
+	const [rows, descPorCodigo] = await Promise.all([executeQuery(
 		`
       SELECT
         fp.Valor,
         fp.NumeroVisita,
         fp.Practica,
-        ${descSql} AS PracticaDescripcion,
+        fp.DescPractica,
         fp.TipoPractica,
         fp.CantidadPractica,
         fp.FechaPractica,
@@ -970,7 +991,7 @@ async function obtenerPracticasPorVisita(numeroVisita) {
       ORDER BY fp.FechaPractica DESC, fp.HoraPracticaInicio DESC, fp.Valor DESC
     `,
 		[{ value: numeroVisita, type: 'Int' }],
-	);
+	), _descripcionesPracticasPorVisita(numeroVisita, nomenclador)]);
 
 	const profMap = await _profesionalesPorPracticas((rows || []).map((r) => r.Valor));
 
@@ -1013,7 +1034,7 @@ async function obtenerPracticasPorVisita(numeroVisita) {
 			Valor: valor,
 			NumeroVisita: Number(r.NumeroVisita),
 			Practica: r.Practica,
-			PracticaDescripcion: String(r.PracticaDescripcion || r.Practica || '').trim(),
+			PracticaDescripcion: _descripcionPractica(descPorCodigo, r),
 			TipoPractica: r.TipoPractica != null ? String(r.TipoPractica).trim() : '',
 			CantidadPractica: r.CantidadPractica,
 			FechaPractica: _clarionFechaIso(r.FechaPractica),
