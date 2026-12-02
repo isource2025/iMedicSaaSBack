@@ -379,9 +379,12 @@ async function eliminarFotoPerfil() {
 async function listarConveniosProduccion(valorPersonal, desdeStr, hastaStr) {
 	const cred = await obtenerCredencialesResumen(valorPersonal);
 	const matricula = cred?.Matricula != null ? Number(cred.Matricula) : null;
+	const ficha = Number(valorPersonal);
 	const rango = resolverRangoCalendario(desdeStr, hastaStr);
 
-	if (matricula == null || !Number.isFinite(matricula)) {
+	// En varios tenants imFacProfesionales.Matricula guarda el Valor (ficha), no la matrícula.
+	const claves = [...new Set([matricula, ficha].filter((n) => Number.isFinite(n) && n > 0))];
+	if (!claves.length) {
 		return { convenios: [], periodo: rango };
 	}
 
@@ -390,11 +393,11 @@ async function listarConveniosProduccion(valorPersonal, desdeStr, hastaStr) {
     SELECT DISTINCT
       COALESCE(NULLIF(LTRIM(RTRIM(v.RazonSocial)), ''), '(Sin convenio)') AS obraSocial
     FROM dbo.VProduccionProfesionales v
-    WHERE v.Matricula = @p0
-      AND CAST(v.FechaPractica AS DATE) BETWEEN @p1 AND @p2
+    WHERE v.Matricula IN (${claves.map((_, i) => `@p${i}`).join(', ')})
+      AND CAST(v.FechaPractica AS DATE) BETWEEN @p${claves.length} AND @p${claves.length + 1}
     `,
 		[
-			{ value: matricula },
+			...claves.map((value) => ({ value })),
 			{ value: rango.desdeCalendario },
 			{ value: rango.hastaCalendario },
 		],
@@ -485,8 +488,14 @@ async function obtenerProduccionConFiltros(valorPersonal, { desde, hasta } = {})
 	const matricula = cred?.Matricula != null ? Number(cred.Matricula) : null;
 	const codOperador = cred?.CodOperador != null ? Number(cred.CodOperador) : null;
 	const rango = resolverRangoCalendario(desde, hasta);
+	// En Materno (y otros Clarion) imFacProfesionales.Matricula suele guardar el Valor
+	// de ficha, no la matrícula profesional. La vista expone esa columna tal cual.
+	const ficha = Number(valorPersonal);
+	const clavesMatricula = [
+		...new Set([matricula, ficha].filter((n) => Number.isFinite(n) && n > 0)),
+	];
 
-	if (matricula == null || !Number.isFinite(matricula)) {
+	if (!clavesMatricula.length) {
 		return {
 			periodo: rango,
 			filtros: { idConvenios: [] },
@@ -505,8 +514,9 @@ async function obtenerProduccionConFiltros(valorPersonal, { desde, hasta } = {})
 		? `,
       CAST(MAX(liq.liquidado) AS DECIMAL(19, 4)) AS liquidado`
 		: '';
-	// Vista filtra por matrícula real; imFacProfesionales.Matricula guarda ficha (Valor).
-	const ficha = Number(valorPersonal);
+	const pDesde = clavesMatricula.length;
+	const pHasta = clavesMatricula.length + 1;
+	const inMatriculas = clavesMatricula.map((_, i) => `@p${i}`).join(', ');
 	const joinLiquidado = liq
 		? `
     LEFT JOIN (
@@ -515,7 +525,7 @@ async function obtenerProduccionConFiltros(valorPersonal, { desde, hasta } = {})
       JOIN dbo.imFacDetalle d
         ON d.${liq.detPrestacion} = p.${liq.profPrestacion}
         ${liq.detTipo ? `AND d.${liq.detTipo} = 'H'` : ''}
-      WHERE p.${liq.profMatricula} = @p3
+      WHERE p.${liq.profMatricula} IN (${inMatriculas})
         AND d.${liq.detLiquidado} IS NOT NULL
       GROUP BY p.${liq.profPractica}
     ) liq ON liq.practica = v.Valor`
@@ -547,16 +557,15 @@ async function obtenerProduccionConFiltros(valorPersonal, { desde, hasta } = {})
       MAX(CASE WHEN ISNULL(v.NoFacturable, 0) = 1 THEN 1 ELSE 0 END) AS noFacturable,
       MAX(v.NroRendicion) AS nroRendicion${selectLiquidado}
     FROM dbo.VProduccionProfesionales v${joinLiquidado}
-    WHERE v.Matricula = @p0
-      AND CAST(v.FechaPractica AS DATE) BETWEEN @p1 AND @p2
+    WHERE v.Matricula IN (${inMatriculas})
+      AND CAST(v.FechaPractica AS DATE) BETWEEN @p${pDesde} AND @p${pHasta}
     GROUP BY v.Valor, CONVERT(varchar(10), v.FechaPractica, 23)
     ORDER BY 2 DESC, v.Valor DESC
     `,
 		[
-			{ value: matricula },
+			...clavesMatricula.map((value) => ({ value })),
 			{ value: rango.desdeCalendario },
 			{ value: rango.hastaCalendario },
-			{ value: Number.isFinite(ficha) && ficha > 0 ? ficha : matricula },
 		],
 	);
 
