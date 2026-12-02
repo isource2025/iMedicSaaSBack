@@ -372,6 +372,72 @@ async function eliminarFotoPerfil() {
 	throw e;
 }
 
+function descripcionPracticaIncompleta(descripcion, codigo) {
+	const d = String(descripcion || '').trim();
+	const c = String(codigo || '').trim();
+	if (!d) return true;
+	if (c && d === c) return true;
+	return Boolean(c) && d.toLowerCase() === `práctica ${c}`.toLowerCase();
+}
+
+/**
+ * Completa descripciones vacías desde imPracticasXConvenios (catálogo por convenio).
+ * Si la tabla no existe en el tenant, deja los registros como estaban.
+ */
+async function enriquecerDescripcionesDesdeXConvenios(registros) {
+	const need = (registros || []).filter((r) =>
+		descripcionPracticaIncompleta(r.descripcionPractica, r.codigoPractica),
+	);
+	if (!need.length) return registros || [];
+
+	const codigos = [
+		...new Set(
+			need
+				.map((r) => String(r.codigoPractica || '').trim())
+				.filter(Boolean),
+		),
+	];
+	if (!codigos.length) return registros || [];
+
+	try {
+		const params = codigos.map((value) => ({ value: String(value) }));
+		const inList = codigos.map((_, i) => `@p${i}`).join(', ');
+		const rows = await executeQuery(
+			`
+      SELECT
+        LTRIM(RTRIM(CONVERT(VARCHAR(50), x.IdPractica))) AS codigo,
+        LTRIM(RTRIM(CONVERT(VARCHAR(250), x.Descripcion))) AS descripcion
+      FROM dbo.imPracticasXConvenios x
+      WHERE LTRIM(RTRIM(CONVERT(VARCHAR(50), x.IdPractica))) IN (${inList})
+        AND NULLIF(LTRIM(RTRIM(CONVERT(VARCHAR(250), x.Descripcion))), '') IS NOT NULL
+      ORDER BY
+        LEN(LTRIM(RTRIM(CONVERT(VARCHAR(250), x.Descripcion)))) DESC
+      `,
+			params,
+		);
+		const byCodigo = new Map();
+		for (const r of rows || []) {
+			const codigo = String(r.codigo || '').trim();
+			const desc = String(r.descripcion || '').trim();
+			if (!codigo || !desc || desc === codigo || byCodigo.has(codigo)) continue;
+			byCodigo.set(codigo, desc);
+		}
+		if (!byCodigo.size) return registros || [];
+		return (registros || []).map((r) => {
+			if (!descripcionPracticaIncompleta(r.descripcionPractica, r.codigoPractica)) return r;
+			const alt = byCodigo.get(String(r.codigoPractica || '').trim());
+			return alt ? { ...r, descripcionPractica: alt } : r;
+		});
+	} catch (err) {
+		const msg = String(err?.message || err || '');
+		if (/Invalid object name|imPracticasXConvenios/i.test(msg)) {
+			console.warn('[miPerfil] imPracticasXConvenios no disponible:', msg);
+			return registros || [];
+		}
+		throw err;
+	}
+}
+
 /**
  * Obras / coberturas distintas en el rango. Se obtienen de la misma vista que la tabla
  * para garantizar que las opciones coincidan exactamente con lo que se muestra.
@@ -561,7 +627,7 @@ async function obtenerProduccionConFiltros(valorPersonal, { desde, hasta } = {})
 		],
 	);
 
-	const registros = (filas || []).map((r) => {
+	const registrosCrudos = (filas || []).map((r) => {
 		const cantidad = Number(r.cantidad || 0);
 		const total = Number(r.total || 0);
 		const importeUnitarioBase = Number(r.importeUnitario || 0);
@@ -597,6 +663,10 @@ async function obtenerProduccionConFiltros(valorPersonal, { desde, hasta } = {})
 			nroRendicion: Number.isFinite(nroRendicion) ? nroRendicion : null,
 		};
 	});
+
+	// La vista a veces trae PracticaDescripcion vacía (p.ej. 200150); completar
+	// desde imPracticasXConvenios, el catálogo nuevo por convenio.
+	const registros = await enriquecerDescripcionesDesdeXConvenios(registrosCrudos);
 
 	const totales = registros.reduce(
 		(acc, row) => {
