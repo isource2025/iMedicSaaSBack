@@ -90,6 +90,8 @@ const botIntegrationRoutes = require('./routes/botIntegration.routes');
 const botAdminRoutes = require('./routes/botAdmin.routes');
 const turneroRoutes = require('./routes/turnero.routes');
 const turneroDisplayRoutes = require('./routes/turneroDisplay.routes');
+const teleconsultaRoutes = require('./routes/teleconsulta.routes');
+const teleconsultaPublicaRoutes = require('./routes/teleconsultaPublica.routes');
 const whatsappWebhookRoutes = require('./routes/whatsappWebhook.routes');
 const healthRoutes = require('./routes/health.routes');
 const almacenRoutes = require('./routes/almacen.routes');
@@ -193,6 +195,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/health', healthRoutes);
 // Pantalla pública del turnero (sin JWT) — antes de apiAuthUnlessPublic
 app.use('/api/turnero/display', turneroDisplayRoutes);
+// Enlace del paciente a la teleconsulta (token firmado, sin JWT de sesión)
+app.use('/api/teleconsulta-publica', teleconsultaPublicaRoutes);
 // JWT + idEmpresa en contexto (sin esto, /api/beds e indicadores usan DB_* de plataforma y fallan en Railway)
 app.use('/api', apiAuthUnlessPublic);
 app.use('/api', auditoriaEscrituras);
@@ -278,6 +282,7 @@ app.use('/api/turnos-admin', turnosAdminRoutes);
 app.use('/api/integrations/bot', botIntegrationRoutes);
 app.use('/api/admin/bot', botAdminRoutes);
 app.use('/api/turnero', turneroRoutes);
+app.use('/api/teleconsultas', teleconsultaRoutes);
 app.use('/api/almacen', almacenRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/errores-cliente', erroresClienteRoutes);

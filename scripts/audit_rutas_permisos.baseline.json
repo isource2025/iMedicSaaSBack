@@ -142,6 +142,8 @@
 	"sexo.routes.js GET /:valor",
 	"sexo.routes.js POST /",
 	"sexo.routes.js PUT /:valor",
+	"teleconsultaPublica.routes.js GET /:token",
+	"teleconsultaPublica.routes.js POST /:token/audio",
 	"tipoAdmision.routes.js DELETE /:valor",
 	"tipoAdmision.routes.js GET /",
 	"tipoAdmision.routes.js GET /:valor",
