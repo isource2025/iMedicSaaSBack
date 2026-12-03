@@ -1100,6 +1100,18 @@ async function obtenerAdmisionDetallada(numeroVisita) {
 }
 
 /**
+ * Lotes clínicos (mismo orden que el detalle progresivo del front).
+ * Evita lanzar ~17 queries a la vez: en internaciones largas eso tumba
+ * medicamentos/indicaciones por timeout o contención del pool.
+ */
+const CLINICO_LOTES = [
+  ['movimientos', 'hcIngreso', 'epicrisis', 'interconsultas', 'protocolos', 'adjuntos'],
+  ['indicaciones', 'medicamentos', 'evoluciones', 'evolucionEnfermeria'],
+  ['controles', 'balanceHidrico', 'dietas', 'insumos'],
+  ['practicas', 'estudios', 'laboratorios'],
+];
+
+/**
  * Carga cruda de cada bloque clínico de la visita. Una sola fuente para el detalle
  * de admisión y para el PDF, así ambos muestran exactamente lo mismo.
  * @param {number} numeroVisita
@@ -1107,82 +1119,97 @@ async function obtenerAdmisionDetallada(numeroVisita) {
  */
 async function cargarDatosClinicosVisita(numeroVisita, need) {
   const today = new Date().toISOString().slice(0, 10);
-  const skip = Promise.resolve([]);
   const FALLO = Symbol('fallo');
+  const results = Object.create(null);
   const seccionesConError = [];
-  const load = (key, factory) =>
-    need.has(key)
-      ? settled(factory, FALLO).then((v) => {
-          if (v !== FALLO) return v;
-          seccionesConError.push(key);
-          return [];
-        })
-      : skip;
 
-  const [
-    historiaClinica,
-    indicaciones,
-    practicas,
-    medicamentos,
-    evolucionesMedicas,
-    adjuntos,
-    estudios,
-    protocolos,
-    epicrisis,
-    interconsultas,
-    controles,
-    balanceHidrico,
-    evolucionesEnfermeria,
-    insumos,
-    dietas,
-    movimientos,
-    laboratorios,
-  ] = await Promise.all([
-    load('hcIngreso', () => obtenerHCIngresoPorVisita(numeroVisita)),
-    // En la historia clínica también van las suspendidas (quedan marcadas como tales).
-    // Sin TOP: el corte es por fila (padres + hijas) y en internaciones largas perdía días.
-    load('indicaciones', () =>
-      indicacionesService.getIndicacionesByVisita(numeroVisita, { incluirSuspendidas: true }),
-    ),
-    load('practicas', () => obtenerPracticasPorVisita(numeroVisita)),
-    load('medicamentos', () => medicacionControlService.obtenerMedicacionPorVisita(numeroVisita)),
-    load('evoluciones', () => evolucionesService.obtenerEvolucionesPorVisitaYFecha(numeroVisita, today, null)),
-    load('adjuntos', () => adjuntosService.getAdjuntosPorVisita(numeroVisita)),
-    load('estudios', () => obtenerEstudiosPorVisitaAd(numeroVisita)),
-    load('protocolos', () => protocolosService.listarPorVisita(numeroVisita)),
-    load('epicrisis', () => getEpicrisisService().listarPorVisita(numeroVisita)),
-    load('interconsultas', () => interconsultasService.listarPorVisita(numeroVisita)),
-    load('controles', () => controlesFrecuentesService.obtenerControlesPorVisitaYFecha(numeroVisita, today, 'all')),
-    load('balanceHidrico', () => balanceHidricoService.obtenerPorVisita(numeroVisita)),
-    load('evolucionEnfermeria', () =>
+  const obtenerIndicaciones = ({ sinCadena = false } = {}) =>
+    indicacionesService.getIndicacionesByVisita(numeroVisita, {
+      incluirSuspendidas: true,
+      sinCadena,
+    });
+
+  /** Indicaciones: CTE recursiva de "vigente desde"; en internaciones largas se cae → sinCadena. */
+  const factoryIndicaciones = () =>
+    obtenerIndicaciones().catch((err) => {
+      console.warn(
+        '[admission-search] indicaciones con cadena falló, reintento sinCadena:',
+        err?.message || err,
+      );
+      return obtenerIndicaciones({ sinCadena: true });
+    });
+
+  const factories = {
+    hcIngreso: () => obtenerHCIngresoPorVisita(numeroVisita),
+    // Suspendidas incluidas (marcadas). Sin TOP: el corte es por fila.
+    indicaciones: factoryIndicaciones,
+    practicas: () => obtenerPracticasPorVisita(numeroVisita),
+    medicamentos: () => medicacionControlService.obtenerMedicacionPorVisita(numeroVisita),
+    evoluciones: () => evolucionesService.obtenerEvolucionesPorVisitaYFecha(numeroVisita, today, null),
+    adjuntos: () => adjuntosService.getAdjuntosPorVisita(numeroVisita),
+    estudios: () => obtenerEstudiosPorVisitaAd(numeroVisita),
+    protocolos: () => protocolosService.listarPorVisita(numeroVisita),
+    epicrisis: () => getEpicrisisService().listarPorVisita(numeroVisita),
+    interconsultas: () => interconsultasService.listarPorVisita(numeroVisita),
+    controles: () => controlesFrecuentesService.obtenerControlesPorVisitaYFecha(numeroVisita, today, 'all'),
+    balanceHidrico: () => balanceHidricoService.obtenerPorVisita(numeroVisita),
+    evolucionEnfermeria: () =>
       evolucionEnfermeriaService.obtenerEvolucionesPorVisitaYFecha(numeroVisita, today, null),
-    ),
-    load('insumos', () => indicacionesService.getInsumosByVisitaAndDate(numeroVisita, today, { days: 'all' })),
-    load('dietas', () => dietaControlService.obtenerPorVisitaYFecha(numeroVisita, today, 'all')),
-    load('movimientos', () => visitaMovimientosService.obtenerMovimientosVisita(numeroVisita)),
-    load('laboratorios', () => laboratoriosService.obtenerExamenesPorVisita(numeroVisita)),
-  ]);
+    insumos: () => indicacionesService.getInsumosByVisitaAndDate(numeroVisita, today, { days: 'all' }),
+    dietas: () => dietaControlService.obtenerPorVisitaYFecha(numeroVisita, today, 'all'),
+    movimientos: () => visitaMovimientosService.obtenerMovimientosVisita(numeroVisita),
+    laboratorios: () => laboratoriosService.obtenerExamenesPorVisita(numeroVisita),
+  };
+
+  async function cargarClave(key, factory) {
+    const fn = factory || factories[key];
+    if (!fn || !need.has(key)) return;
+    const v = await settled(fn, FALLO);
+    if (v === FALLO) {
+      seccionesConError.push(key);
+      results[key] = [];
+      return;
+    }
+    results[key] = v;
+  }
+
+  for (const lote of CLINICO_LOTES) {
+    const keys = lote.filter((k) => need.has(k) && factories[k]);
+    if (!keys.length) continue;
+    await Promise.all(keys.map((k) => cargarClave(k)));
+  }
+
+  // Reintento en serie: sin contención del lote; indicaciones fuerza sinCadena.
+  const fallidas = [...seccionesConError];
+  seccionesConError.length = 0;
+  for (const key of fallidas) {
+    const factory =
+      key === 'indicaciones' ? () => obtenerIndicaciones({ sinCadena: true }) : factories[key];
+    await cargarClave(key, factory);
+  }
 
   return {
-    historiaClinica: asArray(historiaClinica),
+    historiaClinica: asArray(results.hcIngreso),
     // Incluye las de control (C/A): carga clínica las lista en la hoja de indicaciones.
-    indicaciones: asArray(indicaciones),
-    practicas: asArray(practicas),
-    medicamentos: asArray(medicamentos),
-    evolucionesMedicas: asArray(evolucionesMedicas),
-    adjuntos: asArray(adjuntos),
+    indicaciones: asArray(results.indicaciones),
+    practicas: asArray(results.practicas),
+    medicamentos: asArray(results.medicamentos),
+    evolucionesMedicas: asArray(results.evoluciones),
+    adjuntos: asArray(results.adjuntos),
     // Las interconsultas son pedidos tipo 33 pero tienen su propio bloque.
-    estudios: asArray(estudios).filter((e) => e.idTipoPedido !== interconsultasService.ID_TIPO_INTERCONSULTA),
-    protocolos: asArray(protocolos),
-    epicrisis: asArray(epicrisis),
-    interconsultas: asArray(interconsultas),
-    controles: asArray(controles),
-    balanceHidrico: asArray(balanceHidrico),
-    evolucionesEnfermeria: asArray(evolucionesEnfermeria),
-    insumos: asArray(insumos),
-    dietas: asArray(dietas),
-    movimientos: asArray(movimientos),
-    laboratorios: asArray(laboratorios),
+    estudios: asArray(results.estudios).filter(
+      (e) => e.idTipoPedido !== interconsultasService.ID_TIPO_INTERCONSULTA,
+    ),
+    protocolos: asArray(results.protocolos),
+    epicrisis: asArray(results.epicrisis),
+    interconsultas: asArray(results.interconsultas),
+    controles: asArray(results.controles),
+    balanceHidrico: asArray(results.balanceHidrico),
+    evolucionesEnfermeria: asArray(results.evolucionEnfermeria),
+    insumos: asArray(results.insumos),
+    dietas: asArray(results.dietas),
+    movimientos: asArray(results.movimientos),
+    laboratorios: asArray(results.laboratorios),
     seccionesConError,
   };
 }

@@ -488,12 +488,15 @@ OPTION (MAXRECURSION 80);
                 proximaAplicacion: r.ProximaAplicacion,
                 estado: suspendida ? 'S' : (estadoNorm || r.Estado),
                 suspendida,
-                unicaVez: r.Frecuencia && (
-                    r.Frecuencia.toUpperCase().includes('UNICA VEZ') || 
-                    r.Frecuencia.toUpperCase().includes('ÚNICA VEZ') ||
-                    r.Frecuencia.toUpperCase().includes('POR UNICA') ||
-                    estadoNorm === 'U'
-                ),
+                unicaVez: (() => {
+                    const freq = String(r.Frecuencia ?? '').toUpperCase();
+                    return (
+                        freq.includes('UNICA VEZ') ||
+                        freq.includes('ÚNICA VEZ') ||
+                        freq.includes('POR UNICA') ||
+                        estadoNorm === 'U'
+                    );
+                })(),
                 nuevaEnfermeria: Number(r.NuevaEnfermeria) === 1,
                 indicacionesHijas: []
             });
