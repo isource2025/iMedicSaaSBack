@@ -132,14 +132,17 @@ test('errores del navegador: solo tipos conocidos, usuario y empresa del JWT', a
 	const cola = await pedir('POST', '/api/errores-cliente', {
 		eventos: [
 			{ tipo: 'js', mensaje: 'x is not a function', stack: 'TypeError…', pantalla: '/dashboard/beds', usuario: 'impostor', empresa: 99 },
+			{ tipo: 'ui', mensaje: 'No se pudo armar el Excel', pantalla: '/dashboard/almacen/remitos' },
 			{ tipo: 'inventado', mensaje: 'no' },
 		],
 	});
-	assert.equal(cola.length, 1);
+	assert.equal(cola.length, 2);
 	assert.equal(cola[0].fuente, 'front');
 	assert.equal(cola[0].tipo, 'js');
 	assert.equal(cola[0].usuario, 'Pérez, Juan');
 	assert.equal(cola[0].empresa, 3);
+	assert.equal(cola[1].tipo, 'ui');
+	assert.equal(cola[1].mensaje, 'No se pudo armar el Excel');
 });
 
 test('errores del navegador: tope por usuario y por minuto', async () => {

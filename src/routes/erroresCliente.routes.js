@@ -7,7 +7,7 @@ const reporteErrores = require('../services/reporteErrores.service');
 
 const router = express.Router();
 
-const TIPOS = new Set(['js', 'pantalla', 'red']);
+const TIPOS = new Set(['js', 'pantalla', 'red', 'ui']);
 const MAX_POR_LOTE = 20;
 const MAX_POR_MINUTO = 30;
 const VENTANA_MS = 60 * 1000;
