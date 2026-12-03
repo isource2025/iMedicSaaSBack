@@ -6,11 +6,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const matriz = require('../src/utils/permisos');
 const { reqTienePermiso } = require('../src/middlewares/requirePermiso.middleware');
-const { esAdminClinico } = require('../src/middlewares/propietario.middleware');
+const {
+	esAdminClinico,
+	puedeEditarAjenosEnfermeria,
+} = require('../src/middlewares/propietario.middleware');
 const { puedeUsarSql } = require('../src/asistente/sql');
 
 const NUEVOS = [
 	'INTERNACION.REGISTROS.EDITAR_AJENOS',
+	'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS',
 	'TURNOS.AGENDA.LLEGADA',
 	'TURNOS.AGENDA.CERRAR',
 	'TURNOS.AGENDA.SOLO_PROPIA',
@@ -35,6 +39,7 @@ test('ADMIN tiene EDITAR_AJENOS, VER_TODOS y OPCGRD; MEDICO tiene SOLO_PROPIA y 
 	const adm = new Set(matriz.permisosDeRol('ADMINISTRATIVO'));
 
 	assert.ok(admin.has('INTERNACION.REGISTROS.EDITAR_AJENOS'));
+	assert.ok(admin.has('INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS'));
 	assert.ok(admin.has('INTERNACION.ESTUDIOS.VER_TODOS'));
 	assert.ok(admin.has('CONFIGURACION.OPCGRD.VER'));
 	assert.ok(admin.has('TURNOS.CONVERSACIONES.VER'));
@@ -45,10 +50,14 @@ test('ADMIN tiene EDITAR_AJENOS, VER_TODOS y OPCGRD; MEDICO tiene SOLO_PROPIA y 
 	assert.ok(med.has('ASISTENTE.SQL.VER'));
 	assert.ok(!med.has('TURNOS.CONVERSACIONES.VER'));
 	assert.ok(!med.has('INTERNACION.ESTUDIOS.VER_TODOS'));
+	assert.ok(!med.has('INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS'));
 
 	assert.ok(enf.has('INTERNACION.INDICACIONES.MARCAR_VISTO'));
 	assert.ok(!enf.has('TURNOS.AGENDA.LLEGADA'));
 	assert.ok(!enf.has('TURNOS.AGENDA.CERRAR'));
+	// Override de ajenos enfermería: no viene en plantilla; se otorga explícitamente.
+	assert.ok(!enf.has('INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS'));
+	assert.ok(!enf.has('INTERNACION.REGISTROS.EDITAR_AJENOS'));
 
 	assert.ok(adm.has('TURNOS.AGENDA.LLEGADA'));
 	assert.ok(adm.has('TURNOS.AGENDA.CERRAR'));
@@ -62,12 +71,36 @@ test('reqTienePermiso usa req.permisos cacheado', async () => {
 	assert.equal(await reqTienePermiso(req, 'TURNOS.AGENDA.CERRAR'), false);
 });
 
-test('esAdminClinico delega al permiso EDITAR_AJENOS', async () => {
+test('esAdminClinico delega al permiso EDITAR_AJENOS médico', async () => {
 	assert.equal(
 		await esAdminClinico({ permisos: ['INTERNACION.REGISTROS.EDITAR_AJENOS'] }),
 		true,
 	);
 	assert.equal(await esAdminClinico({ permisos: ['INTERNACION.CAMAS.VER'] }), false);
+	// El permiso de enfermería NO abre editar ajenos médicos.
+	assert.equal(
+		await esAdminClinico({ permisos: ['INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS'] }),
+		false,
+	);
+});
+
+test('puedeEditarAjenosEnfermeria acepta permiso enfermería o médico', async () => {
+	assert.equal(
+		await puedeEditarAjenosEnfermeria({
+			permisos: ['INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS'],
+		}),
+		true,
+	);
+	assert.equal(
+		await puedeEditarAjenosEnfermeria({
+			permisos: ['INTERNACION.REGISTROS.EDITAR_AJENOS'],
+		}),
+		true,
+	);
+	assert.equal(
+		await puedeEditarAjenosEnfermeria({ permisos: ['INTERNACION.EVOLUCION_ENFERMERIA.EDITAR'] }),
+		false,
+	);
 });
 
 test('puedeUsarSql exige ASISTENTE.SQL.VER (sin allowlist de roles por defecto)', () => {

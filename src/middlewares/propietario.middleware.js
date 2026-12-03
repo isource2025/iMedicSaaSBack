@@ -6,7 +6,10 @@
  * Verifica que el usuario logueado sea el mismo que creó el registro.
  * Si el campo de autoría no existe (tablas legacy), deja pasar (`failSafe = true`).
  *
- * Bypass de autoría: permiso `INTERNACION.REGISTROS.EDITAR_AJENOS` (no el nombre de rol).
+ * Bypass de autoría (permiso, no nombre de rol):
+ *   - Gestión médica / docs: `INTERNACION.REGISTROS.EDITAR_AJENOS`
+ *   - Gestión enfermería: `INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS`
+ *     (también acepta REGISTROS.EDITAR_AJENOS por compatibilidad admin clínico)
  */
 const { executeQuery } = require('../models/db');
 const { claveDe } = require('../identidad/contrato');
@@ -18,15 +21,36 @@ const {
 const { reqTienePermiso } = require('./requirePermiso.middleware');
 
 const PERMISO_EDITAR_AJENOS = 'INTERNACION.REGISTROS.EDITAR_AJENOS';
+const PERMISO_EDITAR_AJENOS_ENFERMERIA = 'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS';
 
-/** ¿Puede editar registros clínicos ajenos? (antes: rol ADMIN). */
-async function esAdminClinico(req) {
+/**
+ * ¿Puede editar registros ajenos con el permiso indicado?
+ * Para el permiso de enfermería también acepta el de gestión médica (admin clínico).
+ */
+async function puedeEditarAjenos(req, permiso = PERMISO_EDITAR_AJENOS) {
 	try {
-		return await reqTienePermiso(req, PERMISO_EDITAR_AJENOS);
+		if (await reqTienePermiso(req, permiso)) return true;
+		if (
+			permiso === PERMISO_EDITAR_AJENOS_ENFERMERIA &&
+			(await reqTienePermiso(req, PERMISO_EDITAR_AJENOS))
+		) {
+			return true;
+		}
+		return false;
 	} catch (err) {
-		console.warn('[propietario.middleware] esAdminClinico:', err.message);
+		console.warn('[propietario.middleware] puedeEditarAjenos:', err.message);
 		return false;
 	}
+}
+
+/** ¿Puede editar registros clínicos ajenos de gestión médica? (antes: rol ADMIN). */
+async function esAdminClinico(req) {
+	return puedeEditarAjenos(req, PERMISO_EDITAR_AJENOS);
+}
+
+/** ¿Puede editar registros ajenos de gestión enfermería? */
+async function puedeEditarAjenosEnfermeria(req) {
+	return puedeEditarAjenos(req, PERMISO_EDITAR_AJENOS_ENFERMERIA);
 }
 
 function clavesPropias(req) {
@@ -61,11 +85,21 @@ function resolverIdentificadorSesion(req, { autorEsMatricula, tabla, autorCol })
  */
 async function verificarPropiedad(
 	req,
-	{ tabla, pkCol, autorCol, failSafe = true, autorEsMatricula = false, permitirAdmin = true },
+	{
+		tabla,
+		pkCol,
+		autorCol,
+		failSafe = true,
+		autorEsMatricula = false,
+		permitirAdmin = true,
+		permisoEditarAjenos = PERMISO_EDITAR_AJENOS,
+	},
 	pkRaw,
 ) {
 	try {
-		if (permitirAdmin && (await esAdminClinico(req))) return { ok: true };
+		if (permitirAdmin && (await puedeEditarAjenos(req, permisoEditarAjenos))) {
+			return { ok: true };
+		}
 
 		if (!pkRaw) {
 			if (failSafe) return { ok: true };
@@ -138,6 +172,9 @@ module.exports = {
 	requirePropietario,
 	verificarPropiedad,
 	esAdminClinico,
+	puedeEditarAjenos,
+	puedeEditarAjenosEnfermeria,
 	coincideAutor,
 	PERMISO_EDITAR_AJENOS,
+	PERMISO_EDITAR_AJENOS_ENFERMERIA,
 };

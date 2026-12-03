@@ -19,6 +19,14 @@ function parseClaveFromQuery(req) {
 
 async function assertPropiedad(req, res, numeroVisitaInt, fechaControlInt, horaControlInt) {
     const { executeQuery } = require("../models/db");
+    const {
+        puedeEditarAjenosEnfermeria,
+        coincideAutor,
+    } = require("../middlewares/propietario.middleware");
+
+    // Override acotado a enfermería (también acepta REGISTROS.EDITAR_AJENOS).
+    if (await puedeEditarAjenosEnfermeria(req)) return true;
+
     const registros = await executeQuery(
         `SELECT TOP 1 OperadorCarga, Profesional FROM dbo.imInterCtrlEvolucion
          WHERE NumeroVisita = @p0 AND FechaControl = @p1 AND HoraControl = @p2`,
@@ -34,17 +42,9 @@ async function assertPropiedad(req, res, numeroVisitaInt, fechaControlInt, horaC
 
     const autorCarga = Number(registros[0].OperadorCarga);
     const profesional = Number(registros[0].Profesional);
-    const u = req.auth?.usuario || {};
-    const codOperadorSesion = Number(u.codOperador ?? u.idCodOperador);
-    const valorPersonalSesion = Number(u.valorPersonal ?? u.idValorpersonal);
-    const matriculaSesion = Number(u.matricula ?? u.Matricula);
 
     const esPropio =
-        (Number.isFinite(codOperadorSesion) && autorCarga === codOperadorSesion) ||
-        (Number.isFinite(valorPersonalSesion) &&
-            (autorCarga === valorPersonalSesion || profesional === valorPersonalSesion)) ||
-        (Number.isFinite(matriculaSesion) &&
-            (autorCarga === matriculaSesion || profesional === matriculaSesion));
+        coincideAutor(autorCarga, null, req) || coincideAutor(profesional, null, req);
 
     if (!esPropio) {
         res.status(403).json({

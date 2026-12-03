@@ -276,6 +276,10 @@ test('manifiesto lee requirePropietario de cada ruta', () => {
 
 	const dieta = manifiesto.resolver('PUT', '/api/dieta-control/5');
 	assert.equal(dieta.propietario.tabla, 'imInterCtrlDieta');
+	assert.equal(
+		dieta.propietario.permisoEditarAjenos,
+		'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS',
+	);
 	assert.equal(manifiesto.resolver('POST', '/api/dieta-control').propietario, null);
 	assert.ok(manifiesto.describir(del).soloAutor);
 });

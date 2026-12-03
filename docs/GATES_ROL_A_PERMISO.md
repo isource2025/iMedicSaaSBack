@@ -4,7 +4,8 @@ Inventario accionable (Fase 1). Cada fila indica el reemplazo por código de la 
 
 | Prioridad | Ubicación | Check actual | Permiso destino | Notas |
 |-----------|-----------|--------------|-----------------|-------|
-| P0 | `propietario.middleware.js` `esAdminClinico` + UI `useUsuarioActual.esAdminClinico` | rol ADMIN / id 1 / Grupo 11 | `INTERNACION.REGISTROS.EDITAR_AJENOS` | Bypass de autoría en internación |
+| P0 | `propietario.middleware.js` `esAdminClinico` + UI `useUsuarioActual.esAdminClinico` | rol ADMIN / id 1 / Grupo 11 | `INTERNACION.REGISTROS.EDITAR_AJENOS` | Bypass de autoría gestión médica (+ enfermería por compat) |
+| P0 | `propietario.middleware.js` `puedeEditarAjenosEnfermeria` + UI `puedeEditarAjenosEnfermeria` | — | `INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS` | Bypass de autoría solo en gestión enfermería |
 | P0 | `opcGrd.routes.js` + `admin.middleware.js` | stub que deja pasar | `CONFIGURACION.OPCGRD.*` (CRUD) | Reemplazar stub |
 | P1 | rutas agenda llegada | `TURNOS.AGENDA.EDITAR` | `TURNOS.AGENDA.LLEGADA` | Sin el permiso → 403 |
 | P1 | rutas agenda ingreso / cerrar / post-cierre | `TURNOS.AGENDA.EDITAR` (+ CERRAR en controller) | `TURNOS.AGENDA.CERRAR` | Sin el permiso → 403 |

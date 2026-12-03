@@ -152,6 +152,8 @@ const MODULOS = Object.freeze([
 			{ id: 'DIETA',                label: 'Dietas',                     acciones: [...CRUD], grupo: 'enfermeria' },
 			{ id: 'BALANCE_HIDRICO',      label: 'Balance hídrico',            acciones: [...CRUD], grupo: 'enfermeria' },
 			{ id: 'INSUMOS',              label: 'Insumos',                    acciones: [...CRUD], grupo: 'enfermeria' },
+			// Override de autoría solo en secciones de enfermería (no habilita editar lo médico).
+			{ id: 'REGISTROS_ENFERMERIA', label: 'Modificar registros de otro profesional', acciones: [ACCIONES.EDITAR_AJENOS], grupo: 'enfermeria' },
 
 			// —— Documentación ——
 			{ id: 'ADJUNTOS', label: 'Adjuntos', acciones: [...CRUD], grupo: 'documentacion' },
@@ -411,11 +413,12 @@ const PLANTILLAS = Object.freeze({
 		..._todas('INTERNACION', 'DIETA'),
 		..._todas('INTERNACION', 'BALANCE_HIDRICO'),
 		..._todas('INTERNACION', 'INSUMOS'),
-		// Adjuntos: CRUD; ajenos solo con INTERNACION.REGISTROS.EDITAR_AJENOS
+		// Adjuntos: CRUD; ajenos requieren EDITAR_AJENOS (médico o enfermería según sección)
 		'INTERNACION.ADJUNTOS.VER',
 		'INTERNACION.ADJUNTOS.CREAR',
 		'INTERNACION.ADJUNTOS.EDITAR',
 		'INTERNACION.ADJUNTOS.ELIMINAR',
+		// Sin REGISTROS_ENFERMERIA.EDITAR_AJENOS por defecto: se otorga explícitamente.
 
 		'REPORTES.OCUPACION.VER',
 

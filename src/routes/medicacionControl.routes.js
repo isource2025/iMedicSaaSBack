@@ -13,6 +13,7 @@ const _ownMedicacion = requirePropietario({
 	autorCol: 'OperadorCarga',
 	pkParam: 'idCtrlMedica',
 	failSafe: true,
+	permisoEditarAjenos: 'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS',
 });
 
 router.get(

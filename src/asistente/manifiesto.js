@@ -83,6 +83,8 @@ function configPropietario(texto) {
 		const v = bool(k);
 		if (v !== undefined) cfg[k] = v;
 	}
+	const permisoAjenos = str('permisoEditarAjenos');
+	if (permisoAjenos) cfg.permisoEditarAjenos = permisoAjenos;
 	return cfg;
 }
 

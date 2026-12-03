@@ -180,10 +180,18 @@ const SUBMODULOS = Object.freeze({
 	},
 	'INTERNACION.REGISTROS': {
 		descripcion:
-			'Permiso especial (tipo admin clínico) para intervenir sobre la historia clínica y demás registros cargados por otro profesional.',
+			'Permiso especial de gestión médica (tipo admin clínico) para intervenir sobre registros médicos y documentación cargados por otro profesional. También habilita corregir registros de enfermería.',
 		acciones: {
 			EDITAR_AJENOS:
-				'Modificar o eliminar historia clínica, evoluciones, indicaciones, controles, dietas, adjuntos y demás registros clínicos creados por otro profesional',
+				'Modificar o eliminar historia clínica, evoluciones médicas, indicaciones, protocolos, epicrisis, adjuntos y demás registros de gestión médica creados por otro profesional. Por compatibilidad, también permite corregir registros de enfermería ajenos.',
+		},
+	},
+	'INTERNACION.REGISTROS_ENFERMERIA': {
+		descripcion:
+			'Permiso especial de gestión enfermería para intervenir sobre registros de enfermería cargados por otro profesional. No habilita editar evoluciones médicas, indicaciones ni historia clínica.',
+		acciones: {
+			EDITAR_AJENOS:
+				'Modificar o eliminar evoluciones de enfermería, controles/signos vitales, medicación suministrada, dietas y balance hídrico creados por otro profesional',
 		},
 	},
 	'INTERNACION.PROTOCOLOS': { descripcion: 'Protocolos registrados del paciente internado.' },

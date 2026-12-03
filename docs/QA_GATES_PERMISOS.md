@@ -15,7 +15,8 @@ node --test tests/gates.permisos.nuevos.test.js tests/permisos.snapshot.test.js 
 1. Personal → alta/edición → Cuenta: marcar rol, ver matriz (estilo Matriz de permisos), ajustar extras, guardar.
 2. Login como ese usuario: menú y APIs alineados a efectivos.
 3. DENY de un permiso del rol → 403 en API y UI oculta tras refresh.
-4. GRANT de `INTERNACION.REGISTROS.EDITAR_AJENOS` a un no-ADMIN → puede editar registro ajeno.
+4. GRANT de `INTERNACION.REGISTROS.EDITAR_AJENOS` a un no-ADMIN → puede editar registro médico ajeno (y también enfermería por compatibilidad).
+4b. GRANT de `INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS` a un enfermero → puede editar registros de enfermería ajenos; sin el permiso médico no puede editar evoluciones/indicaciones médicas.
 5. Sin `TURNOS.AGENDA.LLEGADA` → 403 al marcar llegada; sin `TURNOS.AGENDA.CERRAR` → 403 al ingreso / cerrar atención.
 6. Con `TURNOS.AGENDA.SOLO_PROPIA` sin `GESTIONAR` → solo agenda propia.
 7. `TURNOS.CONVERSACIONES.VER` → aparece Conversaciones; sin él, no.

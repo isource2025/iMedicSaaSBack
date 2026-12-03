@@ -13,6 +13,7 @@ const _ownControl = requirePropietario({
 	autorCol: 'OperadorCarga',
 	pkParam: 'valor',
 	failSafe: true,
+	permisoEditarAjenos: 'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS',
 });
 
 router.get(
