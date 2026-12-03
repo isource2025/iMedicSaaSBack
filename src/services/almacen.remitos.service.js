@@ -1116,6 +1116,66 @@ async function enTransaccion(fn, externa = null) {
 	}
 }
 
+/** Respuesta inmediata tras crear: evita re-leer el remito con OUTER APPLY pesado por ítem. */
+function respuestaDesdeGrabacion({ idTx, nro, datos, ctx, body }) {
+	const idStatus = estadoDeTipo(datos.tipoRow);
+	const horaBody = trim(body.Hora || body.hora);
+	const hora = horaBody && /^\d{1,2}:\d{2}/.test(horaBody) ? horaBody.slice(0, 5) : null;
+	const items = datos.items.map((it, idx) => ({
+		IdTransaccion: idTx,
+		Renglon: idx + 1,
+		IdProducto: it.IdProducto,
+		DescripcionProducto: it.DescripcionProducto,
+		Cantidad: it.Cantidad,
+		IdUnidad: it.IdUnidad,
+		ImporteUnitario: it.ImporteUnitario,
+		ImporteTotal: it.ImporteTotal,
+		IdPaciente: it.IdPaciente,
+		PacienteNombre: null,
+		Cama: null,
+		ValorSector: null,
+		ObraSocial: null,
+		IdTipo: datos.tipo,
+		Sentido: datos.sentido,
+		IdDeposito: datos.idDeposito,
+		NroIndicacion: it.NroIndicacion ?? null,
+	}));
+	return {
+		IdTransaccion: idTx,
+		IdEmpresa: ctx.idEmpresa,
+		IdSucursal: ctx.idSucursal,
+		TipoCbte: datos.tipo,
+		TipoNombre: datos.tipoRow.Descripcion,
+		GrupoCbte: datos.grupo,
+		LetraCbte: datos.letra,
+		NroCbte: nro,
+		NroRemitoFmt: formatNro(datos.grupo, datos.letra, nro),
+		IdDeposito: datos.idDeposito,
+		DepositoNombre: null,
+		IdDepositoDest: datos.idDepositoDest,
+		DepositoDestNombre: null,
+		Fecha: datos.fecha,
+		Hora: hora,
+		Sentido: datos.sentido,
+		IdTransaccionOrig: null,
+		Bultos: datos.bultos,
+		IdStatus: idStatus,
+		StatusNombre: null,
+		ImportePPP: datos.total,
+		ImporteCosto: datos.costo,
+		IdCliente: datos.idCliente,
+		ClienteNombre: null,
+		IdProveedor: datos.idProveedor,
+		ProveedorNombre: null,
+		Observaciones: datos.observacion,
+		RemitoOrigen: null,
+		RemitosGenerados: [],
+		items,
+		observaciones: datos.observacion ? [{ Item: 1, Comentarios: datos.observacion }] : [],
+		TotalRemito: datos.total,
+	};
+}
+
 /**
  * Orden: Cbtes_Numeracion → Transacciones → Remitos → RemitosItems → Remitos_Observa
  * → Stock/Stock_Mov → entregas de indicaciones. Todo o nada.
@@ -1129,7 +1189,7 @@ async function crear(body, auth, { transaction = null } = {}) {
 		audUser: await resolverAudUser(auth),
 		ahora: ahoraWallArgentinaParaSql(),
 	};
-	const idTx = await enTransaccion(async (tx) => {
+	const grabado = await enTransaccion(async (tx) => {
 		const nro = await grab.reservarNumero(tx, { ...ctx, tipo: datos.tipo, grupo: datos.grupo, letra: datos.letra });
 		const id = await grab.reservarIdTransaccion(tx);
 		await grab.escribirComprobante(tx, comprobante(datos, ctx, { idTx: id, isNew: true, nro }));
@@ -1137,9 +1197,10 @@ async function crear(body, auth, { transaction = null } = {}) {
 		if (usaIndicaciones(datos.tipo)) {
 			await grab.ajustarEntregaIndicaciones(tx, datos.items, { signo: 1, fechaIso: datos.fechaIso });
 		}
-		return id;
+		return { id, nro };
 	}, transaction);
-	return transaction ? { IdTransaccion: idTx } : obtener(idTx);
+	if (transaction) return { IdTransaccion: grabado.id };
+	return respuestaDesdeGrabacion({ idTx: grabado.id, nro: grabado.nro, datos, ctx, body });
 }
 
 async function cabeceraEditable(tx, idTx) {
@@ -1253,4 +1314,5 @@ module.exports = {
 	listarCandidatosSalidaServicio,
 	resumenMedicacionPendienteServicios,
 	excluirIndicacionDeEntrega,
+	respuestaDesdeGrabacion,
 };
