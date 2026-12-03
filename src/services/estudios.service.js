@@ -687,7 +687,7 @@ async function _obtenerToma(idPedido) {
 		`SELECT TOP 1 t.IdPedido, t.Matricula, t.CodOperador, t.FechaToma,
 		        p.ApellidoNombre AS Nombre, p.Valor AS ValorPersonal
 		 FROM dbo.imPedidosEstudiosToma t
-		 LEFT JOIN dbo.imPersonal p ON p.Matricula = t.Matricula
+		 LEFT JOIN dbo.imPersonal p ON p.Valor = t.Matricula OR p.Matricula = t.Matricula
 		 WHERE t.IdPedido = @p0`,
 		[{ value: Number(idPedido), type: 'Int' }],
 	);

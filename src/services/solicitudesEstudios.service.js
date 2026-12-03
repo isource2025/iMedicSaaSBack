@@ -713,7 +713,7 @@ async function _itemsLivianos(n) {
 		        toma.Matricula AS TomaMatricula, per.ApellidoNombre AS TomaNombre, per.Valor AS TomaValorPersonal
 		 FROM dbo.imPedidosEstudios pe
 		 LEFT JOIN dbo.imPedidosEstudiosToma toma ON toma.IdPedido = pe.IdPedido
-		 LEFT JOIN dbo.imPersonal per ON per.Matricula = toma.Matricula
+		 LEFT JOIN dbo.imPersonal per ON per.Valor = toma.Matricula OR per.Matricula = toma.Matricula
 		 WHERE ${_whereClave(n)}
 		 ORDER BY pe.IdPedido`,
 	);

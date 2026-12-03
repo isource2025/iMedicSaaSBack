@@ -33,8 +33,8 @@ async function resolverFichaParaFacProfesional({ ficha, matricula } = {}) {
 	}
 
 	const rows = await executeQuery(
-		`SELECT TOP 1 Valor FROM dbo.imPersonal WHERE Matricula = @p0
-		 ORDER BY CASE WHEN Valor = Matricula THEN 0 ELSE 1 END, Valor`,
+		`SELECT TOP 1 Valor FROM dbo.imPersonal WHERE Matricula = @p0 OR Valor = @p0
+		 ORDER BY CASE WHEN Valor = @p0 THEN 0 WHEN Valor = Matricula THEN 1 ELSE 2 END, Valor`,
 		[{ value: m, type: 'Int' }],
 	);
 	const v = Number(rows?.[0]?.Valor);

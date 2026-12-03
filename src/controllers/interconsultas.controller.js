@@ -1,6 +1,6 @@
 const interconsultasService = require('../services/interconsultas.service');
 const { firmarORechazar } = require('../identidad/contrato');
-const { resolverMatriculaTenant } = require('../utils/matriculaTenant');
+const { matriculaParaPedidos } = require('../utils/matriculaTenant');
 const { reqTienePermiso } = require('../middlewares/requirePermiso.middleware');
 const { sectorEnSesion, codigosParaFiltro, idSectorSesion } = require('../utils/sectoresSesion');
 const { resolveCodOperador } = require('../utils/sessionIdentity');
@@ -20,7 +20,7 @@ async function _matriculaSesion(req) {
 		req.matricula != null && Number(req.matricula) > 0 ? Number(req.matricula) : null;
 	if (req.valorPersonal != null) {
 		try {
-			const tenantMat = await resolverMatriculaTenant(req.valorPersonal);
+			const tenantMat = await matriculaParaPedidos(req.valorPersonal);
 			if (tenantMat) matricula = tenantMat;
 		} catch {
 			/* keep JWT */

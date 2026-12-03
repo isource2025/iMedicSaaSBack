@@ -28,6 +28,18 @@ async function resolverMatriculaTenant(valorPersonal) {
 }
 
 /**
+ * Matrícula para tomar/liberar pedidos de estudios e interconsultas.
+ * Si imPersonal no tiene Matricula (común en CARGA_HC / administrativos),
+ * usa imPersonal.Valor para identificar la toma en imPedidosEstudiosToma.
+ */
+async function matriculaParaPedidos(valorPersonal) {
+	const desdeTenant = await resolverMatriculaTenant(valorPersonal);
+	if (desdeTenant) return desdeTenant;
+	const vp = Number(valorPersonal);
+	return Number.isFinite(vp) && vp > 0 ? vp : null;
+}
+
+/**
  * Alcance de agenda:
  * - Con `TURNOS.AGENDA.SOLO_PROPIA` y sin `TURNOS.AGENDA.GESTIONAR`: fuerza matrícula propia.
  * - Con GESTIONAR (o sin SOLO_PROPIA): usa el path param.
@@ -73,5 +85,6 @@ async function matriculaAlcanceAgenda(req, res, matriculaParam) {
 
 module.exports = {
 	resolverMatriculaTenant,
+	matriculaParaPedidos,
 	matriculaAlcanceAgenda,
 };
