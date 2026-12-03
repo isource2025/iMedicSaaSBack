@@ -65,7 +65,12 @@ function anotar(valor, req, prof = 0) {
 async function verificar(ep, pathConcreto, req) {
 	if (!ep?.propietario) return { ok: true };
 	const params = manifiesto.paramsDe(ep, pathConcreto);
-	return verificarPropiedad(req, ep.propietario, params[ep.propietario.pkParam]);
+	// El req del chat no siempre trae method; el manifiesto sí (necesario para ajenosSoloEdicion).
+	const reqEff = {
+		...req,
+		method: ep.metodo || req?.method,
+	};
+	return verificarPropiedad(reqEff, ep.propietario, params[ep.propietario.pkParam]);
 }
 
 module.exports = { identidad, esAdmin, anotar, verificar, CLAVES_AUTOR };

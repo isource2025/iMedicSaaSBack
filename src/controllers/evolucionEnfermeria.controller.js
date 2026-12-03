@@ -17,15 +17,27 @@ function parseClaveFromQuery(req) {
     return { numeroVisitaInt, fechaControlInt, horaControlInt };
 }
 
-async function assertPropiedad(req, res, numeroVisitaInt, fechaControlInt, horaControlInt) {
+async function assertPropiedad(
+    req,
+    res,
+    numeroVisitaInt,
+    fechaControlInt,
+    horaControlInt,
+    { permitirAjenosEnfermeria = true } = {},
+) {
     const { executeQuery } = require("../models/db");
     const {
         puedeEditarAjenosEnfermeria,
+        esAdminClinico,
         coincideAutor,
     } = require("../middlewares/propietario.middleware");
 
-    // Override acotado a enfermería (también acepta REGISTROS.EDITAR_AJENOS).
-    if (await puedeEditarAjenosEnfermeria(req)) return true;
+    // Editar ajenos: permiso de enfermería (o médico). Borrar ajenos: solo admin clínico médico.
+    if (permitirAjenosEnfermeria) {
+        if (await puedeEditarAjenosEnfermeria(req)) return true;
+    } else if (await esAdminClinico(req)) {
+        return true;
+    }
 
     const registros = await executeQuery(
         `SELECT TOP 1 OperadorCarga, Profesional FROM dbo.imInterCtrlEvolucion
@@ -122,6 +134,7 @@ const eliminarEvolucion = async (req, res) => {
             clave.numeroVisitaInt,
             clave.fechaControlInt,
             clave.horaControlInt,
+            { permitirAjenosEnfermeria: false },
         );
         if (!ok) return;
 

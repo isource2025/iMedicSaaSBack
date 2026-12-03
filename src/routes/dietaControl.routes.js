@@ -14,6 +14,7 @@ const _own = requirePropietario({
 	pkParam: 'id',
 	failSafe: true,
 	permisoEditarAjenos: 'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS',
+	ajenosSoloEdicion: true,
 });
 
 router.get(

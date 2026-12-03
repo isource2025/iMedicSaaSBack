@@ -103,6 +103,37 @@ test('puedeEditarAjenosEnfermeria acepta permiso enfermería o médico', async (
 	);
 });
 
+test('ajenosSoloEdicion: permiso enfermería no bypassa DELETE; el médico sí', async () => {
+	const { verificarPropiedad } = require('../src/middlewares/propietario.middleware');
+	const opts = {
+		tabla: 'imInterCtrlDieta',
+		pkCol: 'Valor',
+		autorCol: 'OperadorCarga',
+		failSafe: false,
+		permisoEditarAjenos: 'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS',
+		ajenosSoloEdicion: true,
+	};
+	const putEnf = {
+		method: 'PUT',
+		permisos: ['INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS'],
+	};
+	const delMed = {
+		method: 'DELETE',
+		permisos: ['INTERNACION.REGISTROS.EDITAR_AJENOS'],
+	};
+	const delEnf = {
+		method: 'DELETE',
+		permisos: ['INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS'],
+	};
+	// PUT enfermería y DELETE médico cortocircuitan sin DB.
+	assert.equal((await verificarPropiedad(putEnf, opts, 1)).ok, true);
+	assert.equal((await verificarPropiedad(delMed, opts, 1)).ok, true);
+	// DELETE solo con permiso enfermería: no bypass; sin PK → 400 (sin tocar BD).
+	const r = await verificarPropiedad(delEnf, opts, null);
+	assert.equal(r.ok, false);
+	assert.equal(r.status, 400);
+});
+
 test('puedeUsarSql exige ASISTENTE.SQL.VER (sin allowlist de roles por defecto)', () => {
 	assert.equal(puedeUsarSql('ADMIN', []), false);
 	assert.equal(puedeUsarSql('MEDICO', ['ASISTENTE.SQL.VER']), true);

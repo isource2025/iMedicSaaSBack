@@ -82,6 +82,9 @@ function resolverIdentificadorSesion(req, { autorEsMatricula, tabla, autorCol })
 /**
  * Misma regla que el middleware, sin `res`: la usa también el asistente.
  * @returns {Promise<{ ok: true } | { ok: false, status: number, mensaje: string, codigoError?: string }>}
+ *
+ * `ajenosSoloEdicion`: el permiso de enfermería solo bypassa PUT/PATCH; en DELETE
+ * hace falta `INTERNACION.REGISTROS.EDITAR_AJENOS` (admin clínico médico).
  */
 async function verificarPropiedad(
 	req,
@@ -93,12 +96,19 @@ async function verificarPropiedad(
 		autorEsMatricula = false,
 		permitirAdmin = true,
 		permisoEditarAjenos = PERMISO_EDITAR_AJENOS,
+		ajenosSoloEdicion = false,
 	},
 	pkRaw,
 ) {
 	try {
-		if (permitirAdmin && (await puedeEditarAjenos(req, permisoEditarAjenos))) {
-			return { ok: true };
+		if (permitirAdmin) {
+			const metodo = String(req.method || '').toUpperCase();
+			const esBorrado = metodo === 'DELETE';
+			if (ajenosSoloEdicion && esBorrado) {
+				if (await puedeEditarAjenos(req, PERMISO_EDITAR_AJENOS)) return { ok: true };
+			} else if (await puedeEditarAjenos(req, permisoEditarAjenos)) {
+				return { ok: true };
+			}
 		}
 
 		if (!pkRaw) {

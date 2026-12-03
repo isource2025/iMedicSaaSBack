@@ -14,6 +14,7 @@ const _ownMedicacion = requirePropietario({
 	pkParam: 'idCtrlMedica',
 	failSafe: true,
 	permisoEditarAjenos: 'INTERNACION.REGISTROS_ENFERMERIA.EDITAR_AJENOS',
+	ajenosSoloEdicion: true,
 });
 
 router.get(

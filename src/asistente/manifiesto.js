@@ -79,7 +79,7 @@ function configPropietario(texto) {
 		pkParam: str('pkParam') || 'id',
 	};
 	if (!cfg.tabla || !cfg.pkCol || !cfg.autorCol) return null;
-	for (const k of ['failSafe', 'autorEsMatricula', 'permitirAdmin']) {
+	for (const k of ['failSafe', 'autorEsMatricula', 'permitirAdmin', 'ajenosSoloEdicion']) {
 		const v = bool(k);
 		if (v !== undefined) cfg[k] = v;
 	}

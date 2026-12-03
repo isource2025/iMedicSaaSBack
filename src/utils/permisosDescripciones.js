@@ -188,10 +188,10 @@ const SUBMODULOS = Object.freeze({
 	},
 	'INTERNACION.REGISTROS_ENFERMERIA': {
 		descripcion:
-			'Permiso especial de gestión enfermería para intervenir sobre registros de enfermería cargados por otro profesional. No habilita editar evoluciones médicas, indicaciones ni historia clínica.',
+			'Permiso especial de gestión enfermería para editar (no eliminar) registros de enfermería cargados por otro profesional. No habilita editar evoluciones médicas, indicaciones ni historia clínica.',
 		acciones: {
 			EDITAR_AJENOS:
-				'Modificar o eliminar evoluciones de enfermería, controles/signos vitales, medicación suministrada, dietas y balance hídrico creados por otro profesional',
+				'Editar evoluciones de enfermería, controles/signos vitales, medicación suministrada, dietas y balance hídrico creados por otro profesional. No autoriza borrar registros ajenos.',
 		},
 	},
 	'INTERNACION.PROTOCOLOS': { descripcion: 'Protocolos registrados del paciente internado.' },
