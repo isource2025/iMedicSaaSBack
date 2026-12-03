@@ -7,11 +7,13 @@ const {
 } = require('../utils/dateUtils');
 const { sqlApplyNombrePersona } = require('../utils/sqlNombrePersona');
 const { resolverFichaParaFacProfesional } = require('../utils/fichaFacProfesional');
+const { createTenantCache } = require('../context/tenantCache');
 
 /**
  * IdOperador: el escritorio (y la web de ahora) graban CodOperador, el mismo
  * que dejan en imFacPracticas. Filas viejas de la web tienen ValorPersonal:
  * si FacPracticas.CodOperador no coincide, se lee como ficha.
+ * Algunos tenants viejos no tienen la columna: el SELECT/INSERT se adapta.
  */
 const SQL_APPLY_OPERADOR_PROTOCOLO = `
 		 ${sqlApplyNombrePersona('p.IdOperador', 'opCod', ['operador', 'valor'])}
@@ -28,6 +30,18 @@ const SQL_APPLY_OPERADOR_PROTOCOLO = `
 		   SELECT CASE WHEN origen.EsEscritorio = 1 THEN opCod.NombreCompleto ELSE opVal.NombreCompleto END AS NombreCompleto,
 		          CASE WHEN origen.EsEscritorio = 1 THEN opCod.Matricula ELSE opVal.Matricula END AS Matricula
 		 ) op`;
+
+const esquemaProtocolos = createTenantCache(() => ({ tieneIdOperador: null }));
+
+async function tenantTieneIdOperador() {
+	const est = esquemaProtocolos();
+	if (est.tieneIdOperador != null) return est.tieneIdOperador;
+	const rows = await executeQuery(
+		`SELECT CASE WHEN COL_LENGTH(N'dbo.HCProtocolosPtes', N'IdOperador') IS NULL THEN 0 ELSE 1 END AS ok`,
+	);
+	est.tieneIdOperador = Number(rows?.[0]?.ok) === 1;
+	return est.tieneIdOperador;
+}
 
 const FUNCION_FALLBACK = {
 	1: 'Especialista',
@@ -957,6 +971,7 @@ async function listarPorVisita(numeroVisita) {
 	const nv = Number(numeroVisita);
 	if (!Number.isFinite(nv) || nv <= 0) throw _httpError('Visita inválida. Volvé a abrir la internación.');
 
+	const conOp = await tenantTieneIdOperador();
 	const protocolos = await executeQuery(
 		`SELECT
 		   p.IdProtocolo,
@@ -973,16 +988,16 @@ async function listarPorVisita(numeroVisita) {
 		   LTRIM(RTRIM(ISNULL(p.Tecnica, ''))) AS Tecnica,
 		   p.Texto,
 		   LTRIM(RTRIM(ISNULL(p.Estado, ''))) AS Estado,
-		   p.IdOperador,
-		   op.NombreCompleto AS OperadorNombre,
-		   op.Matricula AS OperadorMatricula,
+		   ${conOp ? 'p.IdOperador,' : 'CAST(NULL AS INT) AS IdOperador,'}
+		   ${conOp ? 'op.NombreCompleto AS OperadorNombre,' : 'CAST(NULL AS VARCHAR(120)) AS OperadorNombre,'}
+		   ${conOp ? 'op.Matricula AS OperadorMatricula,' : 'CAST(NULL AS INT) AS OperadorMatricula,'}
 		   dxPre.Descripcion AS DiagnosticoPreDescripcion,
 		   dxPos.Descripcion AS DiagnosticoPosDescripcion
 		 FROM dbo.HCProtocolosPtes p
 		 LEFT JOIN dbo.HCTiposProtocolos tp
 		   ON LTRIM(RTRIM(ISNULL(p.TipoProtocolo, ''))) <> ''
 		  AND LTRIM(RTRIM(tp.TipoProtocolo)) = LTRIM(RTRIM(p.TipoProtocolo))
-		 ${SQL_APPLY_OPERADOR_PROTOCOLO}
+		 ${conOp ? SQL_APPLY_OPERADOR_PROTOCOLO : ''}
 		 ${sqlApplyDiagnostico('p.DiagnosticoPreProcedimiento', 'dxPre')}
 		 ${sqlApplyDiagnostico('p.DiagnosticoPosProcedimiento', 'dxPos')}
 		 WHERE p.NumeroVisita = @p0
@@ -1240,19 +1255,20 @@ async function crearProtocolo({
 		reqProt.input('dxPos', sql.VarChar(10), _s(diagnosticoPos, 10) || null);
 		reqProt.input('texto', sql.VarChar(sql.MAX), textoFinal);
 		reqProt.input('estado', sql.Char(1), _s(estado || 'P', 1) || 'P');
-		reqProt.input('op', sql.Int, op);
+		const conOp = await tenantTieneIdOperador();
+		if (conOp) reqProt.input('op', sql.Int, op);
 
 		const insProt = await reqProt.query(`
 			INSERT INTO dbo.HCProtocolosPtes (
 				Fecha, NumeroVisita, IDPaciente, TipoProtocolo, NumeroProtocolo,
 				FechaHoraInicio, FechaHoraFin,
 				DiagnosticoPreProcedimiento, Tecnica, DiagnosticoPosProcedimiento,
-				Texto, Estado, IdOperador
+				Texto, Estado${conOp ? ', IdOperador' : ''}
 			) VALUES (
 				@fecha, @visita, @pac, @tipo, @nro,
 				@ini, @fin,
 				@dxPre, @tec, @dxPos,
-				@texto, @estado, @op
+				@texto, @estado${conOp ? ', @op' : ''}
 			);
 			SELECT SCOPE_IDENTITY() AS IdProtocolo;
 		`);
@@ -1298,8 +1314,10 @@ async function crearProtocolo({
 async function _protocoloConPracticas(idProtocolo) {
 	const id = Number(idProtocolo);
 	if (!Number.isFinite(id) || id <= 0) throw _httpError('Protocolo inválido. Actualizá la lista.');
+	const conOp = await tenantTieneIdOperador();
 	const rows = await executeQuery(
-		`SELECT TOP 1 IdProtocolo, NumeroVisita, IDPaciente, IdOperador,
+		`SELECT TOP 1 IdProtocolo, NumeroVisita, IDPaciente,
+		        ${conOp ? 'IdOperador,' : 'CAST(NULL AS INT) AS IdOperador,'}
 		        LTRIM(RTRIM(ISNULL(TipoProtocolo, ''))) AS TipoProtocolo,
 		        CONVERT(varchar(19), FechaHoraInicio, 126) AS FechaHoraInicio,
 		        CONVERT(varchar(19), FechaHoraFin, 126) AS FechaHoraFin
