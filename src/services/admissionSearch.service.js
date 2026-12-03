@@ -726,15 +726,18 @@ function _sqlDescripcionPracticaXConvenio() {
     )`;
 }
 
-/**
- * Descripción de catálogo de `fp.Practica` (sin el texto propio de la fila).
- * Escanea catálogos enteros: correrla una vez por código distinto, nunca por fila facturada.
- */
-function _sqlDescripcionCatalogo(nomenclador) {
+/** Una descripción por código (evita duplicados del nomenclador). */
+function _sqlDescripcionPractica(nomenclador) {
 	const xConv = _sqlDescripcionPracticaXConvenio();
 	// Preferir imPracticasXConvenios: muchas prestaciones (p.ej. 200150) sólo tienen
 	// nombre útil ahí; el nomenclador unificado a veces viene vacío o es el código.
-	if (!nomenclador) return xConv;
+	if (!nomenclador) {
+		return `COALESCE(
+      ${xConv},
+      NULLIF(LTRIM(RTRIM(CONVERT(VARCHAR(250), fp.DescPractica))), ''),
+      CONVERT(VARCHAR(50), fp.Practica)
+    )`;
+	}
 	const { codeCol, descCol } = nomenclador;
 	return `COALESCE(
     ${xConv},
@@ -749,35 +752,10 @@ function _sqlDescripcionCatalogo(nomenclador) {
       ORDER BY
         CASE WHEN UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(250), n.[${descCol}])))) LIKE '%PRE ANEST%' THEN 1 ELSE 0 END,
         LEN(LTRIM(RTRIM(CONVERT(VARCHAR(250), n.[${descCol}])))) DESC
-    ), '')
+    ), ''),
+    NULLIF(LTRIM(RTRIM(CONVERT(VARCHAR(250), fp.DescPractica))), ''),
+    CONVERT(VARCHAR(50), fp.Practica)
   )`;
-}
-
-/** Código → descripción de catálogo, una consulta por visita y una resolución por código. */
-async function _descripcionesPracticasPorVisita(numeroVisita, nomenclador) {
-	const rows = await executeQuery(
-		`
-      SELECT fp.Practica, ${_sqlDescripcionCatalogo(nomenclador)} AS Descripcion
-      FROM (
-        SELECT DISTINCT g.Practica, g.NumeroVisita
-        FROM dbo.imFacPracticas g
-        WHERE g.NumeroVisita = @p0
-      ) fp
-    `,
-		[{ value: numeroVisita, type: 'Int' }],
-	);
-	const map = new Map();
-	for (const r of rows || []) {
-		const desc = String(r.Descripcion || '').trim();
-		if (desc) map.set(String(r.Practica ?? '').trim(), desc);
-	}
-	return map;
-}
-
-/** Misma prioridad que antes en SQL: catálogo, texto de la fila, código. */
-function _descripcionPractica(descPorCodigo, row) {
-	const codigo = String(row.Practica ?? '').trim();
-	return descPorCodigo.get(codigo) || String(row.DescPractica || '').trim() || codigo;
 }
 
 async function _profesionalesPorPracticas(valoresPractica) {
@@ -907,7 +885,7 @@ async function _medicoDelTurnoPorVisita(numeroVisita) {
  */
 async function obtenerPracticasResumenPorVisita(numeroVisita) {
 	// Búsqueda directa por IDPractica (igual que protocolos.service): usa índice. El resolver
-	// completo (_sqlDescripcionCatalogo) convierte/recorta ambos lados y escanea catálogos enteros.
+	// completo (_sqlDescripcionPractica) convierte/recorta ambos lados y escanea catálogos enteros.
 	const rows = await executeQuery(
 		`
       SELECT
@@ -952,6 +930,7 @@ async function obtenerPracticasResumenPorVisita(numeroVisita) {
 
 async function obtenerPracticasPorVisita(numeroVisita) {
 	const nomenclador = await getPracticasNomencladorResolver();
+	const descSql = _sqlDescripcionPractica(nomenclador);
 	const medicoTurno = await _medicoDelTurnoPorVisita(numeroVisita);
 	const solicitantes = await _solicitantesPedidosPorVisita(numeroVisita);
 
@@ -963,13 +942,13 @@ async function obtenerPracticasPorVisita(numeroVisita) {
 
 	const idProtSelect = hasIdProtCol ? 'fp.IdProtocolo,' : 'CAST(NULL AS INT) AS IdProtocolo,';
 
-	const [rows, descPorCodigo] = await Promise.all([executeQuery(
+	const rows = await executeQuery(
 		`
       SELECT
         fp.Valor,
         fp.NumeroVisita,
         fp.Practica,
-        fp.DescPractica,
+        ${descSql} AS PracticaDescripcion,
         fp.TipoPractica,
         fp.CantidadPractica,
         fp.FechaPractica,
@@ -991,7 +970,7 @@ async function obtenerPracticasPorVisita(numeroVisita) {
       ORDER BY fp.FechaPractica DESC, fp.HoraPracticaInicio DESC, fp.Valor DESC
     `,
 		[{ value: numeroVisita, type: 'Int' }],
-	), _descripcionesPracticasPorVisita(numeroVisita, nomenclador)]);
+	);
 
 	const profMap = await _profesionalesPorPracticas((rows || []).map((r) => r.Valor));
 
@@ -1034,7 +1013,7 @@ async function obtenerPracticasPorVisita(numeroVisita) {
 			Valor: valor,
 			NumeroVisita: Number(r.NumeroVisita),
 			Practica: r.Practica,
-			PracticaDescripcion: _descripcionPractica(descPorCodigo, r),
+			PracticaDescripcion: String(r.PracticaDescripcion || r.Practica || '').trim(),
 			TipoPractica: r.TipoPractica != null ? String(r.TipoPractica).trim() : '',
 			CantidadPractica: r.CantidadPractica,
 			FechaPractica: _clarionFechaIso(r.FechaPractica),
@@ -1100,18 +1079,6 @@ async function obtenerAdmisionDetallada(numeroVisita) {
 }
 
 /**
- * Lotes clínicos (mismo orden que el detalle progresivo del front).
- * Evita lanzar ~17 queries a la vez: en internaciones largas eso tumba
- * medicamentos/indicaciones por timeout o contención del pool.
- */
-const CLINICO_LOTES = [
-  ['movimientos', 'hcIngreso', 'epicrisis', 'interconsultas', 'protocolos', 'adjuntos'],
-  ['indicaciones', 'medicamentos', 'evoluciones', 'evolucionEnfermeria'],
-  ['controles', 'balanceHidrico', 'dietas', 'insumos'],
-  ['practicas', 'estudios', 'laboratorios'],
-];
-
-/**
  * Carga cruda de cada bloque clínico de la visita. Una sola fuente para el detalle
  * de admisión y para el PDF, así ambos muestran exactamente lo mismo.
  * @param {number} numeroVisita
@@ -1119,97 +1086,82 @@ const CLINICO_LOTES = [
  */
 async function cargarDatosClinicosVisita(numeroVisita, need) {
   const today = new Date().toISOString().slice(0, 10);
+  const skip = Promise.resolve([]);
   const FALLO = Symbol('fallo');
-  const results = Object.create(null);
   const seccionesConError = [];
+  const load = (key, factory) =>
+    need.has(key)
+      ? settled(factory, FALLO).then((v) => {
+          if (v !== FALLO) return v;
+          seccionesConError.push(key);
+          return [];
+        })
+      : skip;
 
-  const obtenerIndicaciones = ({ sinCadena = false } = {}) =>
-    indicacionesService.getIndicacionesByVisita(numeroVisita, {
-      incluirSuspendidas: true,
-      sinCadena,
-    });
-
-  /** Indicaciones: CTE recursiva de "vigente desde"; en internaciones largas se cae → sinCadena. */
-  const factoryIndicaciones = () =>
-    obtenerIndicaciones().catch((err) => {
-      console.warn(
-        '[admission-search] indicaciones con cadena falló, reintento sinCadena:',
-        err?.message || err,
-      );
-      return obtenerIndicaciones({ sinCadena: true });
-    });
-
-  const factories = {
-    hcIngreso: () => obtenerHCIngresoPorVisita(numeroVisita),
-    // Suspendidas incluidas (marcadas). Sin TOP: el corte es por fila.
-    indicaciones: factoryIndicaciones,
-    practicas: () => obtenerPracticasPorVisita(numeroVisita),
-    medicamentos: () => medicacionControlService.obtenerMedicacionPorVisita(numeroVisita),
-    evoluciones: () => evolucionesService.obtenerEvolucionesPorVisitaYFecha(numeroVisita, today, null),
-    adjuntos: () => adjuntosService.getAdjuntosPorVisita(numeroVisita),
-    estudios: () => obtenerEstudiosPorVisitaAd(numeroVisita),
-    protocolos: () => protocolosService.listarPorVisita(numeroVisita),
-    epicrisis: () => getEpicrisisService().listarPorVisita(numeroVisita),
-    interconsultas: () => interconsultasService.listarPorVisita(numeroVisita),
-    controles: () => controlesFrecuentesService.obtenerControlesPorVisitaYFecha(numeroVisita, today, 'all'),
-    balanceHidrico: () => balanceHidricoService.obtenerPorVisita(numeroVisita),
-    evolucionEnfermeria: () =>
+  const [
+    historiaClinica,
+    indicaciones,
+    practicas,
+    medicamentos,
+    evolucionesMedicas,
+    adjuntos,
+    estudios,
+    protocolos,
+    epicrisis,
+    interconsultas,
+    controles,
+    balanceHidrico,
+    evolucionesEnfermeria,
+    insumos,
+    dietas,
+    movimientos,
+    laboratorios,
+  ] = await Promise.all([
+    load('hcIngreso', () => obtenerHCIngresoPorVisita(numeroVisita)),
+    // En la historia clínica también van las suspendidas (quedan marcadas como tales).
+    // Sin TOP: el corte es por fila (padres + hijas) y en internaciones largas perdía días.
+    load('indicaciones', () =>
+      indicacionesService.getIndicacionesByVisita(numeroVisita, { incluirSuspendidas: true }),
+    ),
+    load('practicas', () => obtenerPracticasPorVisita(numeroVisita)),
+    load('medicamentos', () => medicacionControlService.obtenerMedicacionPorVisita(numeroVisita)),
+    load('evoluciones', () => evolucionesService.obtenerEvolucionesPorVisitaYFecha(numeroVisita, today, null)),
+    load('adjuntos', () => adjuntosService.getAdjuntosPorVisita(numeroVisita)),
+    load('estudios', () => obtenerEstudiosPorVisitaAd(numeroVisita)),
+    load('protocolos', () => protocolosService.listarPorVisita(numeroVisita)),
+    load('epicrisis', () => getEpicrisisService().listarPorVisita(numeroVisita)),
+    load('interconsultas', () => interconsultasService.listarPorVisita(numeroVisita)),
+    load('controles', () => controlesFrecuentesService.obtenerControlesPorVisitaYFecha(numeroVisita, today, 'all')),
+    load('balanceHidrico', () => balanceHidricoService.obtenerPorVisita(numeroVisita)),
+    load('evolucionEnfermeria', () =>
       evolucionEnfermeriaService.obtenerEvolucionesPorVisitaYFecha(numeroVisita, today, null),
-    insumos: () => indicacionesService.getInsumosByVisitaAndDate(numeroVisita, today, { days: 'all' }),
-    dietas: () => dietaControlService.obtenerPorVisitaYFecha(numeroVisita, today, 'all'),
-    movimientos: () => visitaMovimientosService.obtenerMovimientosVisita(numeroVisita),
-    laboratorios: () => laboratoriosService.obtenerExamenesPorVisita(numeroVisita),
-  };
-
-  async function cargarClave(key, factory) {
-    const fn = factory || factories[key];
-    if (!fn || !need.has(key)) return;
-    const v = await settled(fn, FALLO);
-    if (v === FALLO) {
-      seccionesConError.push(key);
-      results[key] = [];
-      return;
-    }
-    results[key] = v;
-  }
-
-  for (const lote of CLINICO_LOTES) {
-    const keys = lote.filter((k) => need.has(k) && factories[k]);
-    if (!keys.length) continue;
-    await Promise.all(keys.map((k) => cargarClave(k)));
-  }
-
-  // Reintento en serie: sin contención del lote; indicaciones fuerza sinCadena.
-  const fallidas = [...seccionesConError];
-  seccionesConError.length = 0;
-  for (const key of fallidas) {
-    const factory =
-      key === 'indicaciones' ? () => obtenerIndicaciones({ sinCadena: true }) : factories[key];
-    await cargarClave(key, factory);
-  }
+    ),
+    load('insumos', () => indicacionesService.getInsumosByVisitaAndDate(numeroVisita, today, { days: 'all' })),
+    load('dietas', () => dietaControlService.obtenerPorVisitaYFecha(numeroVisita, today, 'all')),
+    load('movimientos', () => visitaMovimientosService.obtenerMovimientosVisita(numeroVisita)),
+    load('laboratorios', () => laboratoriosService.obtenerExamenesPorVisita(numeroVisita)),
+  ]);
 
   return {
-    historiaClinica: asArray(results.hcIngreso),
+    historiaClinica: asArray(historiaClinica),
     // Incluye las de control (C/A): carga clínica las lista en la hoja de indicaciones.
-    indicaciones: asArray(results.indicaciones),
-    practicas: asArray(results.practicas),
-    medicamentos: asArray(results.medicamentos),
-    evolucionesMedicas: asArray(results.evoluciones),
-    adjuntos: asArray(results.adjuntos),
+    indicaciones: asArray(indicaciones),
+    practicas: asArray(practicas),
+    medicamentos: asArray(medicamentos),
+    evolucionesMedicas: asArray(evolucionesMedicas),
+    adjuntos: asArray(adjuntos),
     // Las interconsultas son pedidos tipo 33 pero tienen su propio bloque.
-    estudios: asArray(results.estudios).filter(
-      (e) => e.idTipoPedido !== interconsultasService.ID_TIPO_INTERCONSULTA,
-    ),
-    protocolos: asArray(results.protocolos),
-    epicrisis: asArray(results.epicrisis),
-    interconsultas: asArray(results.interconsultas),
-    controles: asArray(results.controles),
-    balanceHidrico: asArray(results.balanceHidrico),
-    evolucionesEnfermeria: asArray(results.evolucionEnfermeria),
-    insumos: asArray(results.insumos),
-    dietas: asArray(results.dietas),
-    movimientos: asArray(results.movimientos),
-    laboratorios: asArray(results.laboratorios),
+    estudios: asArray(estudios).filter((e) => e.idTipoPedido !== interconsultasService.ID_TIPO_INTERCONSULTA),
+    protocolos: asArray(protocolos),
+    epicrisis: asArray(epicrisis),
+    interconsultas: asArray(interconsultas),
+    controles: asArray(controles),
+    balanceHidrico: asArray(balanceHidrico),
+    evolucionesEnfermeria: asArray(evolucionesEnfermeria),
+    insumos: asArray(insumos),
+    dietas: asArray(dietas),
+    movimientos: asArray(movimientos),
+    laboratorios: asArray(laboratorios),
     seccionesConError,
   };
 }
@@ -1825,16 +1777,50 @@ async function _consultarVisitaCompleta(numeroVisita) {
         ea.Descripcion AS EstadoAmbulatorioDescripcion,
         v.DOCTORADMISOR AS DoctorAdmisor,
         LTRIM(RTRIM(ISNULL(docAdm.ApellidoNombre, ''))) AS DoctorAdmisorNombre,
+        CASE
+          WHEN docAdm.Matricula IS NOT NULL AND docAdm.Matricula > 0 THEN docAdm.Matricula
+          ELSE NULL
+        END AS DoctorAdmisorMatricula,
         v.CLIENTE AS Cliente,
         LTRIM(RTRIM(ISNULL(cli.RazonSocial, ''))) AS CoberturaOS,
+        LTRIM(RTRIM(ISNULL(cli.Domicilio, ''))) AS CoberturaDomicilio,
+        LTRIM(RTRIM(ISNULL(cli.Telefono1, ''))) AS CoberturaTelefono,
+        LTRIM(RTRIM(ISNULL(cli.email, ''))) AS CoberturaEmail,
+        cli.Provincia AS CoberturaProvinciaCodigo,
+        LTRIM(RTRIM(ISNULL(provCli.Descripcion, ''))) AS CoberturaProvincia,
+        LTRIM(RTRIM(ISNULL(cli.ProveeMedicamentos, ''))) AS CoberturaProveeMedicamentos,
         v.CONTRATO AS Contrato,
         LTRIM(RTRIM(ISNULL(conv.Descripcion, ''))) AS ContratoDescripcion,
+        CASE
+          WHEN ISNULL(conv.VigenciaDesde, 0) > 0
+               AND OBJECT_ID(N'dbo.fn_ClarionDATE2SQL', N'FN') IS NOT NULL
+          THEN CONVERT(VARCHAR(10), dbo.fn_ClarionDATE2SQL(conv.VigenciaDesde), 23)
+          WHEN ISNULL(conv.VigenciaDesde, 0) > 0
+          THEN CONVERT(VARCHAR(10), DATEADD(day, conv.VigenciaDesde, '1800-12-28'), 23)
+          ELSE NULL
+        END AS ConvenioVigenciaDesde,
+        CASE
+          WHEN ISNULL(conv.VigenciaHasta, 0) > 0
+               AND OBJECT_ID(N'dbo.fn_ClarionDATE2SQL', N'FN') IS NOT NULL
+          THEN CONVERT(VARCHAR(10), dbo.fn_ClarionDATE2SQL(conv.VigenciaHasta), 23)
+          WHEN ISNULL(conv.VigenciaHasta, 0) > 0
+          THEN CONVERT(VARCHAR(10), DATEADD(day, conv.VigenciaHasta, '1800-12-28'), 23)
+          ELSE NULL
+        END AS ConvenioVigenciaHasta,
         v.DOCTORASISTIENDO AS DoctorAsistiendo,
         LTRIM(RTRIM(ISNULL(docAsis.ApellidoNombre, ''))) AS DoctorAsistiendoNombre,
+        CASE
+          WHEN docAsis.Matricula IS NOT NULL AND docAsis.Matricula > 0 THEN docAsis.Matricula
+          ELSE NULL
+        END AS DoctorAsistiendoMatricula,
         LTRIM(RTRIM(ISNULL(v.TIPOPACIENTE, ''))) AS TipoPaciente,
         tp.Descripcion AS TipoPacienteDescripcion,
         v.DOCTORCONSULTOR AS DoctorCabecera,
         LTRIM(RTRIM(ISNULL(docCab.ApellidoNombre, ''))) AS DoctorCabeceraNombre,
+        CASE
+          WHEN docCab.Matricula IS NOT NULL AND docCab.Matricula > 0 THEN docCab.Matricula
+          ELSE NULL
+        END AS DoctorCabeceraMatricula,
         LTRIM(RTRIM(ISNULL(COALESCE(bed.ValorSector, v.VALORSECTOR), ''))) AS Sector,
         LTRIM(RTRIM(ISNULL(COALESCE(bed.ValorHabitacionCama, v.VALORHABITACIONCAMA), ''))) AS Habitacion,
         LTRIM(RTRIM(ISNULL(sec.Descripcion, ''))) AS SectorDescripcion,
@@ -1887,10 +1873,29 @@ async function _consultarVisitaCompleta(numeroVisita) {
       LEFT JOIN dbo.imDiagnosticos dEgr ON LTRIM(RTRIM(ISNULL(v.DIAGNOSTICOEGRESO, ''))) = LTRIM(RTRIM(ISNULL(dEgr.CodigoOMS, '')))
       LEFT JOIN dbo.imDisposicionEgreso de ON TRY_CAST(v.DISPOSICIONEGRESO AS int) = TRY_CAST(de.Valor AS int)
       LEFT JOIN dbo.imEstadoAmbulatorio ea ON LTRIM(RTRIM(ISNULL(v.ESTADOAMBULATORIO, ''))) = LTRIM(RTRIM(ISNULL(ea.Valor, '')))
-      LEFT JOIN dbo.imPersonal docAdm ON v.DOCTORADMISOR = docAdm.Valor
-      LEFT JOIN dbo.imPersonal docAsis ON v.DOCTORASISTIENDO = docAsis.Valor
-      LEFT JOIN dbo.imPersonal docCab ON v.DOCTORCONSULTOR = docCab.Valor
+      OUTER APPLY (
+        SELECT TOP 1 p.ApellidoNombre, p.Matricula
+        FROM dbo.imPersonal p
+        WHERE v.DOCTORADMISOR IS NOT NULL AND v.DOCTORADMISOR > 0
+          AND (p.Valor = v.DOCTORADMISOR OR p.Matricula = v.DOCTORADMISOR)
+        ORDER BY CASE WHEN p.Valor = v.DOCTORADMISOR THEN 0 ELSE 1 END
+      ) docAdm
+      OUTER APPLY (
+        SELECT TOP 1 p.ApellidoNombre, p.Matricula
+        FROM dbo.imPersonal p
+        WHERE v.DOCTORASISTIENDO IS NOT NULL AND v.DOCTORASISTIENDO > 0
+          AND (p.Valor = v.DOCTORASISTIENDO OR p.Matricula = v.DOCTORASISTIENDO)
+        ORDER BY CASE WHEN p.Valor = v.DOCTORASISTIENDO THEN 0 ELSE 1 END
+      ) docAsis
+      OUTER APPLY (
+        SELECT TOP 1 p.ApellidoNombre, p.Matricula
+        FROM dbo.imPersonal p
+        WHERE v.DOCTORCONSULTOR IS NOT NULL AND v.DOCTORCONSULTOR > 0
+          AND (p.Valor = v.DOCTORCONSULTOR OR p.Matricula = v.DOCTORCONSULTOR)
+        ORDER BY CASE WHEN p.Valor = v.DOCTORCONSULTOR THEN 0 ELSE 1 END
+      ) docCab
       LEFT JOIN dbo.imClientes cli ON v.CLIENTE = cli.Valor
+      LEFT JOIN dbo.imProvincia provCli ON TRY_CAST(cli.Provincia AS int) = TRY_CAST(provCli.Valor AS int)
       LEFT JOIN dbo.imClientesConvenios conv
         ON conv.Valor = v.CLIENTE AND conv.Codigo = v.CONTRATO
       LEFT JOIN dbo.imTipoPaciente tp ON LTRIM(RTRIM(ISNULL(v.TIPOPACIENTE, ''))) = LTRIM(RTRIM(ISNULL(tp.Valor, '')))
