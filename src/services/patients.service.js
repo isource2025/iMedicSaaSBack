@@ -510,9 +510,7 @@ const buscarPacientes = async (searchTerm = '', baseUrl) => {
 		const isNumeric = /^\d+$/.test(term);
 		let query;
 		let params = [];
-		if (isNumeric) {
-			// Búsqueda específica numérica usando igualdad (aprovecha índices) + opcional nombre
-			query = `SELECT TOP 100
+		const pacienteSearchSelect = `SELECT TOP 100
 				p.IDPaciente, p.NumeroDocumento, p.ApellidoyNombre, ${APELLIDO_BYTES_SQL}, p.Domicilio, p.Sexo, p.NumeroHC,
 				CASE 
           			WHEN p.FechaNacimiento IS NULL OR p.FechaNacimiento <= 0 OR p.FechaNacimiento > 1000000 THEN NULL
@@ -527,33 +525,21 @@ const buscarPacientes = async (searchTerm = '', baseUrl) => {
 				p.HoraDefuncion, p.IdiomaPrimario, p.GrupoEtnico, p.EstadoMilitar, p.Ciudadania,
 				p.Ocupacion, p.SituacionLaboral, p.NivelDeEstudios, p.NivelDeEstudios AS NivelEstudios
 			FROM impacientes p
-			LEFT JOIN imClientes c ON p.NumeroCuenta = c.Valor
+			LEFT JOIN imClientes c ON p.NumeroCuenta = c.Valor`;
+
+		if (isNumeric) {
+			// Igualdad indexada (DNI/HC/ID); LIKE en nombre y EXISTS por fila barrían tablas grandes y pasaban el timeout del front (15 s).
+			const idNum = Number(term);
+			query = `${pacienteSearchSelect}
 			WHERE p.IDPaciente = @p0
-			   OR LTRIM(RTRIM(CAST(p.NumeroDocumento AS VARCHAR(20)))) = @p1
+			   OR p.NumeroDocumento = @p0
 			   OR LTRIM(RTRIM(CAST(p.NumeroHC AS VARCHAR(20)))) = @p1
-			   OR p.ApellidoyNombre LIKE @p2
-			   OR EXISTS (SELECT 1 FROM dbo.imVisita v WHERE v.IDPACIENTE = p.IdPaciente AND v.NUMEROVISITA = @p0)
 			ORDER BY p.IDPaciente DESC`;
-			params = [{ value: Number(term) }, { value: term }, { value: `%${term}%` }];
+			params = [{ value: idNum }, { value: term }];
 		} else {
 			// Texto: solo sobre nombre + LIKE en documento/historia si empieza por dígitos (sin CAST)
 			const digitsPrefix = term.match(/^(\d{3,})/); // prefijo numérico útil
-			query = `SELECT TOP 100
-				p.IDPaciente, p.NumeroDocumento, p.ApellidoyNombre, ${APELLIDO_BYTES_SQL}, p.Domicilio, p.Sexo, p.NumeroHC,
-				CASE 
-          			WHEN p.FechaNacimiento IS NULL OR p.FechaNacimiento <= 0 OR p.FechaNacimiento > 1000000 THEN NULL
-          			ELSE CONVERT(VARCHAR(10), DATEADD(DAY, p.FechaNacimiento, '1800-12-28'), 23)
-        		END AS FechaNacimiento,
-				p.FechaNacimiento AS FechaNacimientoClarion,
-				p.EstadoCivil, c.Valor AS Cobertura, c.RazonSocial AS CoberturaDescripcion, p.ValorLocalidad, p.Provincia, p.Nacionalidad, p.CUIT,
-				p.TelefonoParticular, p.TelefonoFamiliar, p.TelefonoNegocio, p.Mail,
-				p.NumeroCuenta, p.NumeroSSN, p.NumeroSSN AS nAfiliado, p.FotoURL, p.LicenciaConducir,
-				p.DadorOrganos, p.OrdenNacimiento, p.LugarNacimiento,
-				CONVERT(VARCHAR(10), CASE WHEN p.FechaDefuncion IS NULL OR p.FechaDefuncion < 0 OR p.FechaDefuncion > 1000000 THEN NULL ELSE DATEADD(DAY,p.FechaDefuncion,'1800-12-28') END,23) AS FechaDefuncion,
-				p.HoraDefuncion, p.IdiomaPrimario, p.GrupoEtnico, p.EstadoMilitar, p.Ciudadania,
-				p.Ocupacion, p.SituacionLaboral, p.NivelDeEstudios, p.NivelDeEstudios AS NivelEstudios
-			FROM impacientes p
-			LEFT JOIN imClientes c ON p.NumeroCuenta = c.Valor
+			query = `${pacienteSearchSelect}
 			WHERE p.ApellidoyNombre LIKE @p0
 			${digitsPrefix ? ' OR p.NumeroDocumento LIKE @p1 OR p.NumeroHC LIKE @p1' : ''}
 			ORDER BY p.ApellidoyNombre`;
@@ -561,6 +547,12 @@ const buscarPacientes = async (searchTerm = '', baseUrl) => {
 			if (digitsPrefix) params.push({ value: `${digitsPrefix[1]}%` });
 		}
 		let rows = await executeQuery(query, params);
+		if (isNumeric && !(rows && rows.length) && Number(term) > 0) {
+			const visitQuery = `${pacienteSearchSelect}
+			INNER JOIN dbo.imVisita v ON v.IDPACIENTE = p.IdPaciente AND v.NUMEROVISITA = @p0
+			ORDER BY p.IDPaciente DESC`;
+			rows = await executeQuery(visitQuery, [{ value: Number(term) }]);
+		}
 		rows = mapFotoURL(mapNombrePacienteFilas(rows), baseUrl);
 		return rows;
 	} catch (error) {
