@@ -269,17 +269,17 @@ async function guardarObservacion(numeroVisita, observaciones) {
 	const nv = visitaValida(numeroVisita);
 	const texto1000 = texto(observaciones, 1000);
 
-	const filas = await executeQuery(
-		`UPDATE dbo.imVisita SET OBSERVACIONES = @p1
-		 OUTPUT INSERTED.NUMEROVISITA AS NumeroVisita
-		 WHERE NUMEROVISITA = @p0`,
+	// Sin OUTPUT: imVisita tiene triggers de auditoría; OUTPUT sin INTO falla (error 334).
+	if (!(await existeVisita(nv))) throw errorHttp('La visita no existe', 404);
+
+	await executeQuery(
+		`UPDATE dbo.imVisita SET OBSERVACIONES = @p1 WHERE NUMEROVISITA = @p0`,
 		[
 			{ value: nv, type: 'Int' },
 			{ value: texto1000, type: 'VarChar', length: 1000 },
 		],
 	);
 
-	if (!filas || filas.length === 0) throw errorHttp('La visita no existe', 404);
 	return { observaciones: texto1000 };
 }
 
